@@ -285,7 +285,10 @@ equal-weight benchmark has the same bias, so excess returns are less affected, b
    10-Q, so live trading extracts EPS from the 8-K exhibit (`mtc edgar-live`). On 300 historical releases
    (held-out half) it answers 87% of directly reported quarters and is right on 97% of answers;
    derived Q4s are rougher. Unanswered releases simply aren't traded.
-10. Paper, live: not yet.
+10. Same SUE study on the small-cap universe (pre-specified robustness check, no tuning): long
+   minus benchmark net +3.0%/yr, Sharpe 0.63, t 2.2 (liquid: +3.0%/yr, 0.71). The drift holds
+   across both universes; it is not bigger in smaller stocks once their wider spreads are paid.
+11. Paper, live: not yet.
 
 **Decision (2026-12-11, updated).** Ready for an Alpaca paper run of `config/pead.toml`; not for
 real money. Full-sample evidence now clears the deflated-Sharpe bar narrowly, but the last four

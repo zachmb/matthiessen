@@ -372,3 +372,28 @@ What that does to the numbers, as an estimate rather than a measurement:
 This can't be settled with free data. The fix is point-in-time prices with delisting returns
 (CRSP through WRDS, which UIUC licenses, or Sharadar's SEP/SF1 bundle). Until then the paper
 run is the honest test, because it trades whatever exists today.
+
+## 8-K event types   status: short-side only, not used
+
+8-K item numbers from the cached EDGAR filing lists, 2013 to 2026, liquid universe. Mean
+abnormal return against the equal-weight benchmark, from the next open (events are pooled;
+shareholder-vote 8-Ks are the control):
+
+| 8-K item | events | 1 day | 5 days | 20 days | 60 days |
+|---|---|---|---|---|---|
+| 1.01 material agreement | 32,676 | -0.08% | -0.18% | -0.44% | -0.88% |
+| 1.02 agreement terminated | 3,113 | -0.03% | -0.31% | -0.19% | -0.52% |
+| 2.01 acquisition completed | 3,694 | -0.09% | -0.15% | -0.51% | -1.80% |
+| 2.05 restructuring | 1,009 | -0.06% | -0.13% | +0.50% | +1.59% |
+| 2.06 impairment | 147 | +0.30% | +1.10% | +2.59% | +4.27% |
+| 3.01 delisting notice | 545 | -0.13% | +0.39% | -0.41% | -1.72% |
+| 4.01 auditor change | 894 | -0.19% | +0.32% | -0.92% | -3.76% |
+| 4.02 restatement | 94 | -0.86% | -2.47% | -0.44% | -5.73% |
+| 5.02 officer/director change | 49,209 | -0.14% | -0.18% | -0.29% | -0.29% |
+| 5.07 shareholder vote (control) | 22,262 | -0.01% | +0.02% | +0.16% | +0.29% |
+
+The drifts point the way the literature says (acquirers, auditor changes and restatements lag),
+but they are short-side signals and the firm is long-only. The survivor-only data makes the
+negative ones look milder than they were. As a filter for the PEAD book (skip buys within 90
+days of a 2.01, 4.01 or 4.02 8-K) it would touch 4.4% of trades and add about 0.3%/yr at most:
+not worth a new trial now. Restatement and impairment samples are too small to trust.

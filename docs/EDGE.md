@@ -400,3 +400,175 @@ but they are short-side signals and the firm is long-only. The survivor-only dat
 negative ones look milder than they were. As a filter for the PEAD book (skip buys within 90
 days of a 2.01, 4.01 or 4.02 8-K) it would touch 4.4% of trades and add about 0.3%/yr at most:
 not worth a new trial now. Restatement and impairment samples are too small to trust.
+
+## PCA residual reversion (Avellaneda-Lee s-score)        owner: TODO     status: pre-registered
+
+Pre-registered 2026-12-11, before any run on real data. Code: `engine/mtc/research/statarb.py`
+(debugged on synthetic panels only, `tests/test_statarb.py`); mathematics in
+`engine/mtc/research/quantmath.py`, documented in [MATH.md](MATH.md).
+
+**Claim.** In the liquid US universe, a stock whose 60-day cumulative residual return (after
+removing the statistically significant PCA factors) sits more than 1.25 equilibrium standard
+deviations from its mean reverts, and a dollar- and factor-neutral book of such stocks earns a
+positive return after spread, impact and borrow, 2014 to 2026.
+
+**Why it should work.** Liquidity provision: a stock pushed away from its peers by a large
+order with no news comes back, and whoever takes the other side is paid for carrying inventory
+(Avellaneda and Lee 2010; Nagel 2012, "Evaporating liquidity").
+
+**Who is on the other side.** Investors who need to trade now. The competition is every
+market maker and stat-arb desk, with better data and lower costs than ours.
+
+**Expected size.** Avellaneda and Lee report, for 15 PCA factors after 5 bps per side, a Sharpe
+ratio of 1.44 over 1997 to 2007 but only 0.9 over 2003 to 2007, falling through the sample. Our
+own factor screen above found weekly reversal at +9.4%/yr gross and negative after costs. Prior:
+gross Sharpe positive, net Sharpe near zero. A net Sharpe above 1 would more likely be a bug.
+
+**What would kill it.** Net long-short Sharpe under 0.5 or Newey-West t under 2: dead as a
+strategy. For the firm (long-only in practice): the long leg net of costs minus the
+equal-weight universe with t under 2 is dead regardless of the long-short number.
+
+**Trials.** 1 (this specification). At most one further variant, labelled post-hoc.
+
+**Specification (fixed).**
+
+- Data: `data/research/prices` panel (adjusted daily bars). Universe:
+  `universe-liquid-w.csv.gz`, membership on day t = the latest file date at or before t (decided
+  with data through the day before), ETFs excluded. A stock is in the day-t estimation set if it
+  is a member on t and has 253 consecutive closes ending t (252 returns, non-zero variance).
+- Returns: daily close-to-close simple returns. No winsorising.
+- Factors, re-estimated **every day** (the eigenproblem is solved on the 252 x 252 Gram matrix,
+  so daily is cheap): correlation matrix of the estimation set over the last 252 returns.
+  Marchenko-Pastur denoising: keep the k eigenvalues above
+  lambda+ = sigma^2 (1 + sqrt(N/T))^2 with sigma^2 fitted from the bulk (`quantmath.mp_fit`),
+  k capped at 15 and at least 1; the rest is treated as noise. Eigenportfolio j holds
+  v_i^(j) / sigma_i dollars of stock i.
+- Residuals: each stock's last 60 returns regressed on the k eigenportfolio returns of the same
+  60 days, with an intercept. X = cumulative sum of the 60 residuals.
+- OU fit: X_{n+1} = a + b X_n + zeta; kappa = -ln(b) x 252, m = a/(1-b),
+  sigma_eq = sqrt(Var(zeta)/(1-b^2)). As in the paper's appendix, m is centred by subtracting
+  the cross-sectional mean of m over the stocks with a valid fit (0 < b < 1) that day, and
+  s = (X_60 - m) / sigma_eq (X_60 is 0 by construction).
+- Speed filter for opening: kappa > 252/30 = 8.4 per year, the paper's rule (mean-reversion
+  time 1/kappa under 30 trading days, i.e. half-life under 20.8 days; stricter than "half-life
+  under 30 days").
+- Rules, evaluated at the close of day t: flat and s < -1.25 and fast: open long. Long and
+  s > -0.5: close. Flat and s > +1.25 and fast: open short. Short and s < +0.75: close. A
+  position is also closed when the stock leaves the estimation set or its fit is invalid
+  (b outside (0,1)). A close and an open on the same day are both allowed.
+- Book: raw vector u = +1 for longs, -1 for shorts, 0 otherwise over the estimation set. The
+  traded weights are w = u minus its least-squares projection on [1, B], where B holds the
+  stocks' 60-day betas to the k factors, so that sum(w) = 0 (dollar-neutral) and B'w = 0
+  (beta-neutral to every factor); then scaled to sum|w| = 2 ($1 long, $1 short). The hedge is
+  therefore spread across the whole estimation set, and its trading is charged like any other
+  trade. No open positions: flat.
+- Execution: decisions at the close of t, traded at the OPEN of t+1, held to the open of t+2
+  (return O[t+2]/O[t+1] - 1; a stock with no open on t+1 is not traded; one with no open on
+  t+2 is marked at its t+1 close).
+- Costs: per stock, the Corwin-Schultz `cs-neg` half spread from `factors.half_spread_bps`
+  (lagged a day, clipped to 2..300 bps, 100 bps when missing) plus 5 bps impact, charged on
+  |new weight - drifted old weight| for every stock; plus 1%/yr borrow on the short notional.
+- Period: 2014-01-02 to the end of the data. Annual return = mean daily return x 252, on $1
+  per side. Newey-West lags = floor(T^(1/4)). Turnover = mean daily sum|trade|/2, annualised
+  (1.0 = one side of the book replaced once a year).
+- Report: gross and net annual return, volatility, Sharpe, NW t, turnover, by-year table; and
+  the long leg alone: the stocks with an open long, equal weight, unhedged, net of the same
+  costs, in absolute terms and minus the equal-weight return of the estimation set
+  (open to open).
+
+Results: (to be filled in after the single run)
+
+## Factor-hedging the PEAD book        owner: TODO     status: pre-registered
+
+Pre-registered 2026-12-11, before any run. Code: `engine/mtc/research/hedging.py`.
+
+**Claim.** Hedging the long-only PEAD book with something richer than a rolling IWM beta
+(statistical factors, a shrunk minimum-variance ETF overlay, or a Kalman beta) gives a higher
+net Sharpe ratio and a smaller drawdown than the IWM beta hedge, out of sample, after the
+hedge's own trading costs.
+
+**Why it might.** The PEAD book is not a scaled copy of IWM: it tilts to sectors and styles
+that happened to report good earnings. A hedge that follows those tilts removes variance the
+IWM hedge leaves in. **Why it might not.** Betas estimated on 252 days are noisy, more hedge
+instruments mean more estimation error and more trading, and an earlier SPY+IWM rolling
+overlay (item 8 of the PEAD entry) already cut return more than risk.
+
+**Decision rule.** The single IWM beta hedge stays unless a candidate beats it by at least
+0.15 of net Sharpe with a max drawdown no worse, and has a deflated Sharpe of at least 0.95
+at 27 trials. Anything less is "does not help".
+
+**Trials.** These five variants are counted as 5 trials on top of the 22 PEAD-family trials
+above: deflated Sharpe at N = 27 for every variant.
+
+**Specification (fixed).**
+
+- The book, rebuilt in numpy as a calendar-time portfolio: signals kind `sue`, model `edgar`;
+  entry at the first open at or after the availability time (after 09:30 means the next
+  session; skipped if the stock's next bar is more than 10 calendar days away); the stock must
+  be in `universe-liquid-w.csv.gz` on the entry day; quintiles from the trailing 365 days of
+  earlier eligible events (`events.assign_quantiles`, minimum 30); long the top quintile; hold
+  60 trading days (entry day counts as day 1, exit at the close of day 60; overlapping events
+  in one stock extend the holding); equal weight across the names held each day. Daily return
+  = mean over held names of close/previous close - 1 (close/open - 1 on the entry day). Costs:
+  clipped `cs-neg` half spread (2..300 bps, 100 if missing) + 5 bps impact, charged on the
+  entry day and on the exit day, each divided by the number of names held (as in `events.py`).
+  This net series is r_p.
+- Evaluation window: 2014-01-02 to the end of the data. Every hedge ratio for day t uses
+  returns through day t-1 only (trailing 252 trading days unless stated) and is applied to the
+  close-to-close return of day t. Hedge trading costs: |change in hedge weight| x (the
+  instrument's clipped `cs-neg` half spread + 5 bps), plus 1%/yr borrow on the hedge's short
+  notional. All figures are per $1 of PEAD book.
+  1. **Unhedged**: r_p.
+  2. **IWM beta**: beta = OLS slope (with intercept) of r_p on IWM, trailing 252 days;
+     r = r_p - beta x r_IWM. Re-estimated daily.
+  3. **PCA factors**: on the estimation set of Test A (universe members with 252 complete
+     returns), the k Marchenko-Pastur-significant eigenportfolios (cap 15, minimum 1) of the
+     trailing 252-day correlation matrix; r_p regressed (with intercept) on the k eigenportfolio
+     returns over the same 252 days; hedge = short sum_j beta_j x eigenportfolio j, a portfolio
+     of single stocks. Re-estimated **every 5 trading days** and held in between (it trades
+     about 2,000 stocks; the daily version would mostly measure cost). Costs on every stock's
+     weight change at each re-estimation; borrow on the short side of the hedge portfolio.
+  4. **Ledoit-Wolf minimum-variance overlay**: instruments SPY, IWM and the SPDR sector ETFs
+     XLB XLC XLE XLF XLI XLK XLP XLRE XLU XLV XLY. (The sector ETFs were not in the price set;
+     all 11 were downloaded from Yahoo on 2026-12-11 into `data/research/prices-etf`. An ETF is
+     used on day t only if it has all 252 trailing returns, so XLRE joins about a year after
+     its October 2015 listing and XLC a year after June 2018.) Covariance of [r_p, ETFs] over the trailing
+     252 days by `quantmath.ledoit_wolf` (constant-correlation target, analytic intensity);
+     hedge weights h = -Sigma_EE^-1 Sigma_Ep; r = r_p + h'r_ETF. Re-estimated daily.
+  5. **Kalman beta, IWM**: beta_t a random walk, r_p,t = beta_t r_IWM,t + noise
+     (`quantmath.kalman_beta`). Fixed in advance, not tuned: q = 0.2^2/252 (beta wanders
+     about 0.2 a year); r = residual variance of the OLS fit on the 252 days before
+     2014-01-02; initial beta and its variance from that same fit. The hedge on day t uses
+     the predicted beta (data through t-1).
+- Report for each: annualised return (mean x 252), volatility, Sharpe, max drawdown, PSR
+  against zero, deflated Sharpe at 27 trials (`stats.psr`, `stats.deflated_sharpe`), and the
+  hedge's cost drag and average gross notional.
+- Caveats known in advance: survivorship (the hedged variants short instruments whose history
+  includes dead companies while the book does not; see "How big is the survivorship gap?"),
+  the unhedged Sharpe is mostly market beta and is shown for scale only, and this
+  calendar-time book (every top-quintile name) is not the capped 150-name engine book.
+
+Results: (to be filled in after the single run)
+
+## Placebo and bootstrap tests of the earnings drift   (2026-12-11)
+
+Rebuilt in numpy for speed: every liquid-universe SUE event since mid-2012 (93,883), a 60-day
+path of returns against the equal-weight universe from the entry open, top quintile by
+trailing-year breakpoints, equal-weight calendar-time portfolio. Gross of costs, so the numbers
+sit a little below the event-study tool's.
+
+- Real portfolio: +2.8%/yr over the benchmark, Sharpe 0.54 (3,612 days).
+- Placebo: 10,000 runs that shuffle the SUE values among events in the same month. Same
+  dates, same stocks, same number of holdings; only the link between surprise and stock is
+  broken. Null Sharpe: mean 0.19, 95th percentile 0.49, 99th 0.60. p = 0.024.
+- The placebo mean is not zero: buying any stock that just announced earnings beats the
+  universe by about Sharpe 0.19. That is the known earnings-announcement premium (Frazzini &
+  Lamont 2007), and part of what the PEAD book earns comes from it rather than from the
+  surprise.
+- Stationary block bootstrap (mean block 20 days, 5,000 resamples) of the real series: Sharpe
+  95% interval [-0.28, 1.49], P(Sharpe <= 0) = 0.10. With 60-day overlapping holdings,
+  daily returns are strongly autocorrelated, so the effective sample is much smaller than 3,612
+  days. That's weaker than the PSR (which assumes independent days) suggested.
+
+Reading: the surprise carries real information (beats 97.6% of placebos), but 14 years of one
+signal can't pin the size down. The paper run, and the delisted-company data, are what will.

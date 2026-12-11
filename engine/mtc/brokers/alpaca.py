@@ -23,6 +23,12 @@ LIVE_URL = "https://api.alpaca.markets"
 DONE_STATUSES = {"canceled", "expired", "rejected", "done_for_day", "replaced", "stopped", "suspended"}
 
 
+def to_engine_time(utc_naive: datetime) -> datetime:
+    """Naive UTC -> naive US/Eastern, the engine's clock (bars, signals and fills all use it)."""
+    from zoneinfo import ZoneInfo
+    return utc_naive.replace(tzinfo=timezone.utc).astimezone(ZoneInfo("America/New_York")).replace(tzinfo=None)
+
+
 def parse_ts(s: str) -> datetime:
     """Alpaca timestamps are RFC 3339, e.g. 2026-12-11T14:30:00.123456789Z. Returned naive UTC."""
     s = s.replace("Z", "+00:00")
@@ -140,7 +146,7 @@ class AlpacaBroker(Broker):
                     continue
                 qty, px = _num(a["qty"]), _num(a["price"])
                 fills.append(Fill(o.id, o.strategy, a["symbol"], Side(a["side"]), qty, px,
-                                  qty * px * self.fee_bps, parse_ts(a["transaction_time"])))
+                                  qty * px * self.fee_bps, to_engine_time(parse_ts(a["transaction_time"]))))
             if len(acts) < 100:
                 break
             page_token = acts[-1]["id"]

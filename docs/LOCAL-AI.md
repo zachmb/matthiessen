@@ -1,6 +1,7 @@
 # Local AI
 
-The firm runs its own language models on the research Mac minis. Research uses those, not a
+The firm runs its own language models on the research machines: Macs, and PCs with NVIDIA
+GPUs. Research uses those, not a
 cloud API: nothing you ask leaves the Tailscale network, it costs nothing per request, and the
 same model answers the same way next month.
 
@@ -8,15 +9,20 @@ same model answers the same way next month.
 
 | Piece | Where | Port | What it does |
 |---|---|---|---|
-| Model server (`mlx_lm.server` or Ollama) | every research mini | 8080+ (MLX), 11434 (Ollama) | holds a model in memory and answers OpenAI-style requests. No login. |
-| Router (LiteLLM) | one research mini | 4000 | one address for everything. Spreads requests across minis, skips a dead one, checks keys. |
+| Model server on a Mac (`mlx_lm.server` or Ollama) | every research Mac | 8080+ (MLX), 11434 (Ollama) | holds a model in memory and answers OpenAI-style requests. No login. |
+| Model server on a PC (vLLM, llama.cpp or Ollama) | every research PC | 8080+ (vLLM, llama.cpp), 11434 (Ollama) | the same, with the model in GPU memory (VRAM) |
+| Router (LiteLLM) | one research machine | 4000 | one address for everything. Spreads requests across machines, skips a dead one, checks keys. |
 | You | laptop or a research mini | | talk to the router only |
 
 Members reach port 4000 and nothing else. The model ports are for the router.
 
 Memory does not pool. Eight 64 GB minis are 512 GB in total, but each model has to fit inside
-one mini. What the total buys is *copies*: the same model on four minis answers four times as
-many requests at once, which is what the alpha miner and news scoring need.
+one machine. What the total buys is *copies* (replicas): the same model on four machines
+answers four times as many requests at once, which is what the alpha miner and news scoring
+need. We never split one model across machines over the network: every token would then cross
+the network at every step, and one slow hop would cap the whole model at a few tokens per
+second. A PC with several GPUs may spread a model over *its own* GPUs; that is the only
+splitting we do. The reasoning is at https://matthtc.com/compute.html.
 
 ## Using it
 
@@ -95,6 +101,22 @@ python3 infra/llm/healthcheck.py --router   # also through the router with your 
 Run it twice; the first request after a restart includes loading the model. Write the measured
 numbers next to the machine in `machines.toml` as a comment.
 
+### PCs: VRAM, not system memory
+
+A Mac has one pool of memory ("unified"): the model, macOS and your own work share
+`memory_gb`. A PC has two. The model lives in the GPU's own memory (VRAM), and system memory
+hardly matters to it. So on a PC the number that decides what fits is VRAM:
+
+- one GPU: the model plus its working room must fit in that card (leave about 1 GB);
+- several GPUs in one PC: the model may be spread over them, so their VRAM adds up *inside
+  that PC*. Two 24 GB cards hold a 32B model at 4-bit; a 16 GB card does not, however much
+  system memory the PC has.
+
+`machines.toml` records `gpus` and `vram_gb` for each PC and the generator checks every
+placement against them. A model that is too big is refused with a message; put a smaller or
+more quantized model on that PC instead. (Do not let llama.cpp or Ollama quietly run part of a
+model on the CPU: it works, at a small fraction of the speed.)
+
 Rules of thumb: scoring headlines and extracting fields wants `fast` on many minis (throughput).
 Proposing hypotheses wants `default` or `big` (judgement). A bigger model at 4-bit usually
 beats a smaller one at 8-bit. Model names go stale within months, so they live in one file.
@@ -105,16 +127,19 @@ Everything is in `infra/llm/`:
 
 | File | What it is |
 |---|---|
-| `machines.toml` | the inventory: each mini, its memory, which model aliases it serves, and what each alias means |
-| `serve-mlx.sh` | run one model with mlx-lm (one process and port per model) |
-| `serve-ollama.sh` | run Ollama and pull the models (one process serves several) |
+| `machines.toml` | the inventory: each machine, its OS, memory and GPUs, which model aliases it serves, and what each alias means for each backend |
+| `serve-mlx.sh` | Macs: run one model with mlx-lm (one process and port per model) |
+| `serve-ollama.sh` | any OS: run Ollama and pull the models (one process serves several) |
+| `serve-vllm.sh` | Linux PCs: run one model with vLLM (one process and port per model) |
+| `serve-llamacpp.sh` | any OS: run one GGUF model with llama.cpp's `llama-server` |
 | `gen_litellm.py` | write `litellm.yaml`, the router config, from the inventory |
 | `run-router.sh` | run the router; reads the master key from `/opt/mtc/llm.env` |
 | `healthcheck.py` | check every server and print speed; exits 1 if any is down |
-| `com.matthiessen.llm-server.plist`, `com.matthiessen.llm-router.plist` | launchd jobs so both survive a reboot |
+| `com.matthiessen.llm-server.plist`, `com.matthiessen.llm-router.plist` | macOS: launchd jobs so both survive a reboot |
+| `systemd/*.service` | Linux: the same as systemd units (instructions at the top of each) |
 
-1. **Edit `machines.toml`.** One `[[machines]]` block per mini. The generator refuses a mini
-   whose models need more memory than it has.
+1. **Edit `machines.toml`.** One `[[machines]]` block per machine. The generator refuses a
+   machine whose models need more memory than it has (unified memory on a Mac, VRAM on a PC).
 2. **On each mini**, start the server. MLX is faster on Apple silicon; Ollama is easier when one
    mini should hold several models.
    ```sh
@@ -138,13 +163,68 @@ Everything is in `infra/llm/`:
    person, LiteLLM needs a Postgres database: set `DATABASE_URL` in `llm.env`, uncomment the
    line in the generated config, and create keys with LiteLLM's `/key/generate`.
 
-The same alias on several minis is load-balanced: the router sends each request to the mini
-with the fewest in flight, rests a mini that fails twice, and falls back to another alias
+For PCs, see the next section.
+
+The same alias on several machines is load-balanced: the router sends each request to the
+machine with the fewest in flight, rests a machine that fails twice, and falls back to another alias
 (`big` → `default` → `fast`) if a model is entirely unavailable. After any change to the
 inventory, regenerate and restart the router.
 
 The model servers have no authentication. They must only be reachable over Tailscale, and the
 ACL should let members reach port 4000 only.
+
+## PCs (Linux, WSL2, Windows)
+
+**Before anything else: the NVIDIA driver.** `nvidia-smi` must list the GPUs. On Linux install
+the driver from your distribution. On Windows install the normal NVIDIA driver; WSL2 then sees
+the GPUs with no driver of its own. You do not need to install CUDA separately for vLLM or
+Ollama (they bring their own libraries); llama.cpp needs a CUDA build of `llama-server`.
+
+**Which backend:**
+
+| Backend | Runs on | Use it when |
+|---|---|---|
+| `vllm` | Linux, WSL2 | the default for a Linux PC. Best when many requests arrive at once (it batches them), which is what scoring and the alpha miner do. Takes AWQ or GPTQ builds from Hugging Face. Can spread a model over 2, 4 or 8 GPUs of one PC. |
+| `llamacpp` | Linux, WSL2, Windows, macOS | you have a GGUF file, the GPUs are small or don't match, or vLLM won't load the model. Fine for a few users, weaker under many parallel requests. |
+| `ollama` | everything | the simplest to keep running, and the easy choice on Windows. One process holds several models and swaps them. Usually the slowest of the three under load. |
+
+Which is fastest on our machines is something to measure with `healthcheck.py`, not assume.
+
+**Set up a Linux PC** (WSL2 is the same; list the machine as `os = "linux"`):
+
+1. Add it to `machines.toml` with `os`, `gpus`, `vram_gb`, `backend` and `models`. Each alias
+   needs an id for that backend in `[models.*]`: a Hugging Face id (and `quantization`) for
+   `vllm`, a GGUF file name for `llamacpp`. The ids in the file are examples; check that each
+   exists and loads before relying on it.
+2. Run `python3 infra/llm/gen_litellm.py`. It refuses a placement that does not fit in the
+   PC's VRAM. Then `python3 infra/llm/gen_litellm.py --env <host>` prints the settings for that
+   PC: model, port, which GPUs, and for vLLM the tensor-parallel size and memory share.
+3. On the PC, put each block in its env file (`/opt/mtc/llm-<alias>.env`) and start it:
+   ```sh
+   LLM_ENV_FILE=/opt/mtc/llm-fast.env infra/llm/serve-vllm.sh        # or serve-llamacpp.sh
+   ```
+   To keep it running, install the unit from `infra/llm/systemd/`
+   (`systemctl enable --now mtc-llm-vllm@fast`). Ollama uses `/opt/mtc/llm.env` and
+   `mtc-llm-ollama.service`.
+4. Restart the router and run `python3 infra/llm/healthcheck.py --host <host>`.
+
+vLLM specifics: one process serves one model. `LLM_TENSOR_PARALLEL` spreads that model over
+GPUs of the same PC only. `LLM_GPU_MEMORY_UTILIZATION` is the share of each GPU the process
+takes; two models on one GPU must add up to less than 1, and the generator works the shares
+out for you. If a model fails to load for lack of memory, lower `LLM_MAX_MODEL_LEN`.
+
+**Windows.** There are no Windows scripts. Either:
+
+- use **WSL2** and follow the Linux steps (the only way to run vLLM on a Windows box), or
+- run **Ollama for Windows** or `llama-server.exe` directly. Set `OLLAMA_HOST=0.0.0.0:11434`
+  as a system environment variable so the router can reach it, and allow the port in Windows
+  Firewall for the Tailscale network only. To start it at boot without anyone logged in, wrap
+  the command as a service with [NSSM](https://nssm.cc) (`nssm install mtc-llm ...`) or create
+  a Task Scheduler task that runs "at startup" as a service account.
+
+Also turn off sleep on a Windows PC that serves a model, and expect Windows Update to reboot
+it: the router skips a machine that is down and comes back to it later. Windows boxes are
+research machines only; see [CLUSTER.md](CLUSTER.md).
 
 ## The alpha miner
 

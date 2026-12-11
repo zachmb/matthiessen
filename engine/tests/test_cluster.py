@@ -13,6 +13,7 @@ from mtc.cluster import jobs as J
 from mtc.cluster import sync
 from mtc.cluster.queue import JobQueue
 from mtc.cluster.server import Client, ClusterError, Coordinator, check_bind, private_address
+from mtc.cluster import worker as W
 from mtc.cluster.worker import ProdRefused, Worker, check_role, plan_slots
 from mtc.data import synthetic, write_symbol
 from mtc.research.sweep import load_record, sweep
@@ -293,6 +294,196 @@ class RoleTests(unittest.TestCase):
         self.assertEqual(plan_slots(10, 64.0, reserve_mem_gb=58, mem_per_slot_gb=2), 3)   # model server has the rest
         self.assertEqual(plan_slots(10, 16.0, slots=20, mem_per_slot_gb=4), 4)
         self.assertEqual(plan_slots(1, None), 1)
+
+
+class PlatformTests(unittest.TestCase):
+    """The worker on Linux and Windows PCs (run here on whatever OS the tests are on)."""
+
+    def test_meminfo_and_nvidia_smi_parsing(self):
+        text = "MemTotal:       65806308 kB\nMemFree:         1234567 kB\nMemAvailable:   60000000 kB\n"
+        self.assertEqual(W.parse_meminfo(text), 65806308 * 1024)
+        self.assertIsNone(W.parse_meminfo("MemFree: 1 kB\n"))
+        self.assertIsNone(W.parse_meminfo("MemTotal: lots kB\n"))
+        gpus = W.parse_nvidia_smi("NVIDIA GeForce RTX 5080, 16303\nNVIDIA RTX A6000, 49140\n\n[N/A], [N/A]\n")
+        self.assertEqual([g["name"] for g in gpus], ["NVIDIA GeForce RTX 5080", "NVIDIA RTX A6000"])
+        self.assertEqual([g["vram_gb"] for g in gpus], [15.9, 48.0])
+        self.assertEqual(W.parse_nvidia_smi(""), [])
+
+    def test_gpu_detection_runs_nvidia_smi_only_when_present(self):
+        calls = []
+
+        class Out:
+            returncode, stdout = 0, "NVIDIA GeForce RTX 5080, 16303\n"
+
+        def run(cmd, **kw):
+            calls.append(cmd)
+            return Out()
+        self.assertEqual(W.detect_gpus(run=run, which=lambda name: None), [])        # a Mac: no nvidia-smi
+        self.assertEqual(calls, [])
+        got = W.detect_gpus(run=run, which=lambda name: "/usr/bin/nvidia-smi")
+        self.assertEqual(got, [{"name": "NVIDIA GeForce RTX 5080", "vram_gb": 15.9}])
+        self.assertEqual(calls[0], ["/usr/bin/nvidia-smi", "--query-gpu=name,memory.total",
+                                    "--format=csv,noheader,nounits"])
+        Out.returncode = 9                                                           # driver not loaded
+        self.assertEqual(W.detect_gpus(run=run, which=lambda name: "nvidia-smi"), [])
+
+        def boom(cmd, **kw):
+            raise OSError("gone")
+        self.assertEqual(W.detect_gpus(run=boom, which=lambda name: "nvidia-smi"), [])
+
+    def test_detect_reports_os_cores_and_gpus(self):
+        hw = W.detect()
+        self.assertGreaterEqual(hw["cores"], 1)
+        self.assertLessEqual(hw["cores"], os.cpu_count() or 1)
+        self.assertIn(hw["os"], ("macos", "linux", "windows"))
+        self.assertIsInstance(hw["gpus"], list)
+        self.assertEqual(hw["vram_gb"] is None, not hw["gpus"])
+        self.assertEqual([W.os_name(p) for p in ("darwin", "linux", "win32")], ["macos", "linux", "windows"])
+        if hasattr(os, "sched_getaffinity"):
+            self.assertEqual(W.usable_cores(), len(os.sched_getaffinity(0)))
+
+    def test_slots_leave_cores_for_a_model_server(self):
+        self.assertEqual(plan_slots(16, 64.0, reserve_cores=4), 11)
+        self.assertEqual(plan_slots(16, 64.0, gpus=2), 11)                # 2 cores per GPU by default
+        self.assertEqual(plan_slots(16, 64.0, gpus=2, reserve_cores=0), 15)   # GPU box with no model server
+        self.assertEqual(plan_slots(16, 64.0, slots=16, reserve_cores=4), 12)  # asked-for slots still leave them
+        self.assertEqual(plan_slots(16, 64.0, slots=16, gpus=2), 16)       # explicit slots beat the GPU default
+        self.assertEqual(plan_slots(4, 64.0, gpus=4), 1)                   # never zero
+        self.assertEqual(plan_slots(16, 64.0, gpus=1, max_cores=3), 3)
+        hw = {"cores": 32, "perf_cores": None, "mem_gb": 128.0, "os": "linux",
+              "gpus": [{"name": "RTX 5080", "vram_gb": 15.9}] * 2, "vram_gb": 31.8}
+        w = Worker("http://127.0.0.1:1", TOKEN, env={}, hw=hw, executor="thread")
+        self.assertEqual(w.slots, 27)
+        info = w._info()
+        self.assertEqual((info["os"], info["vram_gb"], len(info["gpus"])), ("linux", 31.8, 2))
+        win = Worker("http://127.0.0.1:1", TOKEN, env={}, hw={**hw, "os": "windows", "cores": 128, "gpus": [],
+                                                              "vram_gb": None})
+        self.assertEqual(win.slots, W.WINDOWS_MAX_SLOTS)
+
+    def test_stop_file_path_on_windows_and_posix(self):
+        from pathlib import PurePosixPath, PureWindowsPath
+        p = W.stop_path(None, r"C:\mtc\engine\state", flavour=PureWindowsPath)
+        self.assertEqual(p, PureWindowsPath(r"C:\mtc\engine\state\cluster\STOP"))
+        self.assertEqual((p.drive, p.name), ("C:", "STOP"))
+        self.assertEqual(W.stop_path(r"D:\ops\STOP", r"C:\x", flavour=PureWindowsPath), PureWindowsPath("D:/ops/STOP"))
+        self.assertEqual(W.stop_path(r"\\nas\share\STOP", "x", flavour=PureWindowsPath).name, "STOP")   # UNC
+        self.assertEqual(W.stop_path(None, "/opt/mtc/engine/state", flavour=PurePosixPath),
+                         PurePosixPath("/opt/mtc/engine/state/cluster/STOP"))
+        with tempfile.TemporaryDirectory() as d:
+            w = Worker("http://127.0.0.1:1", TOKEN, env={}, root=d, executor="thread")
+            self.assertEqual(w.stop_file, Path(w.state_dir) / "cluster" / "STOP")
+            self.assertFalse(w.stopping)
+            w.stop_file.parent.mkdir(parents=True)
+            w.stop_file.write_text("")
+            self.assertTrue(w.stopping)
+
+    def test_stop_signals_without_sigterm_delivery(self):
+        class WinSignal:                                   # what the signal module looks like on Windows
+            SIGTERM, SIGINT, SIGBREAK = 15, 2, 21
+            set = {}
+
+            @classmethod
+            def signal(cls, num, handler):
+                cls.set[num] = handler
+
+        class PosixSignal:
+            SIGTERM, SIGINT = 15, 2
+
+            @classmethod
+            def signal(cls, num, handler):
+                pass
+        handler = lambda signum, frame: None
+        self.assertEqual(W.install_stop_signals(handler, WinSignal), ["SIGTERM", "SIGINT", "SIGBREAK"])
+        self.assertIs(WinSignal.set[21], handler)
+        self.assertEqual(W.install_stop_signals(handler, PosixSignal), ["SIGTERM", "SIGINT"])
+
+        class Refuses(WinSignal):
+            @classmethod
+            def signal(cls, num, h):
+                raise ValueError("signal only works in main thread")
+        with self.assertLogs("mtc.cluster.worker", level="WARNING"):
+            self.assertEqual(W.install_stop_signals(handler, Refuses), [])     # logged, not raised
+
+    def test_priority_without_os_nice(self):
+        import sys as _sys
+        self.assertEqual(W.lower_priority(0), "skipped")
+        saved = _sys.modules.get("psutil", False)
+        try:
+            _sys.modules["psutil"] = None                  # import psutil -> ImportError
+            with self.assertLogs("mtc.cluster.worker", level="WARNING") as logs:
+                self.assertEqual(W.lower_priority(10, platform="win32"), "skipped")
+            self.assertIn("psutil", logs.output[0])
+
+            class Proc:
+                seen = []
+
+                def nice(self, value):
+                    Proc.seen.append(value)
+            _sys.modules["psutil"] = type("psutil", (), {"BELOW_NORMAL_PRIORITY_CLASS": 16384, "IDLE_PRIORITY_CLASS": 64,
+                                                         "Process": Proc})
+            self.assertEqual(W.lower_priority(10, platform="win32"), "psutil")
+            self.assertEqual(W.lower_priority(15, platform="win32"), "psutil")
+            self.assertEqual(Proc.seen, [16384, 64])
+        finally:
+            if saved is False:
+                _sys.modules.pop("psutil", None)
+            else:
+                _sys.modules["psutil"] = saved
+
+    def test_windows_is_never_prod(self):
+        with self.assertRaises(ProdRefused):
+            check_role(allow_prod=True, max_cores=2, env={"MTC_ROLE": "prod"}, platform="win32")
+        self.assertEqual(check_role(env={"MTC_ROLE": "research"}, platform="win32"), "research")
+
+    def test_status_shows_os_and_gpus(self):
+        from mtc.commands.cluster import format_status
+        co = Coordinator(token=TOKEN, port=0)
+        try:
+            co.lease({"worker": "pc-1", "kinds": [], "cores": 32, "mem_gb": 128.0, "slots": 27, "role": "research",
+                      "os": "linux", "vram_gb": 31.8, "load": 1.0, "junk": "dropped",
+                      "gpus": [{"name": "NVIDIA GeForce RTX 5080", "vram_gb": 15.9, "x": 1}] * 2})
+            co.lease({"worker": "mini-1", "kinds": [], "cores": 14, "mem_gb": 64.0, "slots": 13, "role": "research",
+                      "os": "macos", "gpus": [], "vram_gb": None, "load": None})
+            st = co.status()
+        finally:
+            co.queue.close()
+        by = {w["name"]: w for w in st["workers"]}
+        self.assertEqual(by["pc-1"]["gpus"], [{"name": "NVIDIA GeForce RTX 5080", "vram_gb": 15.9}] * 2)
+        self.assertEqual((by["pc-1"]["os"], by["pc-1"]["vram_gb"]), ("linux", 31.8))
+        self.assertNotIn("junk", by["pc-1"])
+        text = format_status(st)
+        self.assertIn("vram GB", text)
+        self.assertIn("2x RTX 5080", text)
+        self.assertIn("32 GB VRAM on 2 NVIDIA GPUs", text)
+        old = format_status({"workers": [{"name": "old", "cores": 8, "mem_gb": 16.0, "slots": 7}], "now": 0})
+        self.assertIn("old", old)                          # a worker on older code (no os/gpus) still prints
+
+    def test_sync_without_rsync_and_with_windows_paths(self):
+        def missing(cmd):
+            raise FileNotFoundError(2, "No such file or directory: 'rsync'")
+        printed = []
+        with tempfile.TemporaryDirectory() as d:
+            code = sync.sync("research-1:/opt/mtc/engine/data", Path(d) / "data", run=missing, out=printed.append)
+        self.assertEqual(code, sync.NO_RSYNC)
+        self.assertIn("WSL2", printed[-1])
+        cmd = sync.rsync_command("h:/p", r"data\bars", windows=True)
+        self.assertEqual(cmd[-1], "data/bars/")
+        with self.assertRaises(ValueError):                # rsync would read C: as a host name
+            sync.rsync_command("h:/p", r"C:\mtc\data", windows=True)
+        self.assertEqual(sync.rsync_command("h:/p", "/tmp/x", windows=False)[-1], "/tmp/x/")
+
+    def test_data_roots_use_the_os_path_separator(self):
+        import importlib
+        roots = os.pathsep.join(["/a", "/b"])
+        old = os.environ.get("MTC_CLUSTER_DATA_ROOTS")
+        os.environ["MTC_CLUSTER_DATA_ROOTS"] = roots
+        try:
+            self.assertEqual(list(J.Ctx(root=".").data_roots), ["/a", "/b"])
+        finally:
+            if old is None:
+                del os.environ["MTC_CLUSTER_DATA_ROOTS"]
+            else:
+                os.environ["MTC_CLUSTER_DATA_ROOTS"] = old
 
 
 class ServerTests(unittest.TestCase):

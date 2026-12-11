@@ -18,6 +18,7 @@ def register(sub, root: Path) -> None:
     p.add_argument("--rank-lo", type=int)
     p.add_argument("--rank-hi", type=int)
     p.add_argument("--cost", default="cs", help='"cs" (per-stock spread estimate) or flat bps per side')
+    p.add_argument("--buffer", type=int, default=0, help="hold until a name drops this many quantiles (cuts turnover)")
     p.add_argument("--impact-dollars", type=float, default=0.0, help="position size for sqrt impact")
     p.add_argument("--start")
     p.add_argument("--end")
@@ -40,7 +41,7 @@ def cmd_factor_test(a) -> None:
     for name in a.factors or list(F.FACTORS):
         score = F.FACTORS[name](panel)
         for hold in (int(h) for h in a.hold.split(",")):
-            r = F.factor_test(panel, score, mask, hold, a.quantiles, cost, a.impact_dollars, name=name)
+            r = F.factor_test(panel, score, mask, hold, a.quantiles, cost, a.impact_dollars, name=name, buffer=a.buffer)
             print(F.fmt(r))
             out[f"{name}/{hold}"] = r.stats
     if a.save_json:

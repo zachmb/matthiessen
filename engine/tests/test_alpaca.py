@@ -170,7 +170,7 @@ class BrokerTests(unittest.TestCase):
         self.assertEqual(o.status, OrderStatus.FILLED)
         self.assertEqual(L.position("s", "AAPL"), 10)
         self.assertEqual(g.pending("s", "AAPL"), 0)
-        self.assertEqual(fills[0].ts, datetime(2026, 12, 11, 15, 0, 2, 500000))
+        self.assertEqual(fills[0].ts, datetime(2026, 12, 11, 10, 0, 2, 500000))   # 15:00Z in engine time (ET)
 
     def test_no_double_count_and_rate_limit(self):
         f, clock = FakeAlpaca(), Clock()
@@ -283,7 +283,8 @@ class FeedTests(unittest.TestCase):
         p = f.calls[0][2]
         self.assertEqual((p["symbols"], p["timeframe"], p["feed"], p["adjustment"], p["limit"]),
                          ("AAPL,MSFT", "1Day", "iex", "all", 10000))
-        self.assertEqual(p["start"], "2026-12-01T00:00:00Z")
+        self.assertEqual(p["start"], "2026-12-01T05:00:00Z")      # naive = engine time (US/Eastern)
+        self.assertEqual(out["AAPL"][0].ts, datetime(2026, 12, 9, 16))   # daily bars stamped at the close
         self.assertEqual(f.calls[0][1], "https://data.alpaca.markets/v2/stocks/bars")
 
     def test_record_appends_only_new(self):
@@ -297,7 +298,8 @@ class FeedTests(unittest.TestCase):
             self.assertEqual(record(["AAPL"], "1Day", d, http=f, now=datetime(2026, 12, 11, 22)), {"AAPL": 1})
             rows = (Path(d) / "AAPL.csv").read_text().strip().splitlines()
             self.assertEqual(len(rows), 4)                        # header + 3 bars, no duplicate
-            self.assertEqual(f.calls[-1][2]["start"], "2026-12-10T05:00:01Z")
+            # last stored bar is 2026-12-10 16:00 ET; ask for anything after it
+            self.assertEqual(f.calls[-1][2]["start"], "2026-12-10T21:00:01Z")
 
     def test_poll_bars_yields_each_once_then_stops(self):
         f = FakeAlpaca()
@@ -315,9 +317,11 @@ class FeedTests(unittest.TestCase):
             sleeps.append(s)
             polls["n"] = len(f.calls)
 
-        got = list(poll_bars(["AAPL", "MSFT"], "1Min", datetime(2026, 12, 11, 14, 59), every=5, http=f,
+        got = list(poll_bars(["AAPL", "MSFT"], "1Min", datetime(2026, 12, 11, 9, 59), every=5, http=f,
                              sleep=sleep, stop=stop))
-        self.assertEqual([(b.symbol, b.ts.minute) for b in got], [("AAPL", 0), ("AAPL", 1), ("MSFT", 1)])
+        # 15:00Z = 10:00 ET; a one-minute bar is stamped when it completes (10:01)
+        self.assertEqual([(b.symbol, b.ts.hour, b.ts.minute) for b in got],
+                         [("AAPL", 10, 1), ("AAPL", 10, 2), ("MSFT", 10, 2)])
         self.assertEqual(sleeps, [5, 5])
 
 

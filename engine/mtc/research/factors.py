@@ -53,24 +53,32 @@ def load_panel(prices_dir: str | Path, symbols: list[str] | None = None, start: 
     raw_dir = d / "raw"
     if cache and symbols is None and npz.exists() and all(f.stat().st_mtime <= npz.stat().st_mtime for f in files):
         z = np.load(npz, allow_pickle=False)
-        p = Panel(z["dates"], [str(s) for s in z["symbols"]], z["O"], z["H"], z["L"], z["C"], z["V"],
-                  z["RC"] if "RC" in z else None, z["RV"] if "RV" in z else None)
+        g = lambda k: z[k].astype(np.float64) if k in z else None
+        p = Panel(z["dates"], [str(s) for s in z["symbols"]], g("O"), g("H"), g("L"), g("C"), g("V"), g("RC"), g("RV"))
     else:
         series = {f.stem: rows for f in files if (rows := _read_rows(f))}
         all_dates = sorted({r[0][:10] for rows in series.values() for r in rows})
         idx = {s: i for i, s in enumerate(all_dates)}
         syms = sorted(series)
-        arrs = _fill(series, syms, idx, len(all_dates))
+        # stored at float32 precision whether or not it is cached, so cached and fresh loads agree exactly
+        arrs = [x.astype(np.float32).astype(np.float64) for x in _fill(series, syms, idx, len(all_dates))]
         raw = None
         if raw_dir.is_dir():
             rs = {s: rows for s in syms if (f := raw_dir / f"{s}.csv").exists() and (rows := _read_rows(f))}
             if rs:
                 ra = _fill(rs, syms, idx, len(all_dates))
-                raw = (ra[3], ra[4])
+                raw = (ra[3].astype(np.float32).astype(np.float64), ra[4].astype(np.float32).astype(np.float64))
         p = Panel(np.array(all_dates, dtype="datetime64[D]"), syms, *arrs, *(raw or (None, None)))
         if cache and symbols is None:
             extra = {"RC": p.RC, "RV": p.RV} if p.RC is not None else {}
-            np.savez(npz, dates=p.dates, symbols=np.array(syms), O=p.O, H=p.H, L=p.L, C=p.C, V=p.V, **extra)
+            # float32 + compression: the full US panel is ~1.2 GB as float64, a few hundred MB here
+            f32 = {k: v.astype(np.float32) for k, v in dict(O=p.O, H=p.H, L=p.L, C=p.C, V=p.V, **extra).items()}
+            tmp = npz.with_suffix(".tmp.npz")
+            try:
+                np.savez_compressed(tmp, dates=p.dates, symbols=np.array(syms), **f32)
+                tmp.replace(npz)
+            except OSError:
+                tmp.unlink(missing_ok=True)                      # e.g. disk full: just skip the cache
     if start or end:
         m = np.ones(len(p.dates), bool)
         if start:
@@ -121,16 +129,19 @@ def rolling(a: np.ndarray, w: int, fn: str, min_periods: int | None = None) -> n
     out = np.full_like(a, np.nan)
     if len(a) < w:
         return out
-    win = sliding_window_view(a, w, axis=0)                     # (T-w+1, N, w)
-    with np.errstate(all="ignore"):
-        import warnings
-        with warnings.catch_warnings():
+    f = {"mean": np.nanmean, "std": np.nanstd, "median": np.nanmedian, "max": np.nanmax,
+         "min": np.nanmin, "sum": np.nansum}[fn]
+    import warnings
+    # columns in chunks so the (T, chunk, w) temporaries stay a few hundred MB
+    step = max(1, int(3e7 // max(1, len(a) * w)))
+    for j in range(0, a.shape[1], step):
+        win = sliding_window_view(a[:, j:j + step], w, axis=0)  # (T-w+1, chunk, w)
+        with np.errstate(all="ignore"), warnings.catch_warnings():
             warnings.simplefilter("ignore", RuntimeWarning)
-            val = {"mean": np.nanmean, "std": np.nanstd, "median": np.nanmedian, "max": np.nanmax,
-                   "min": np.nanmin, "sum": np.nansum}[fn](win, axis=-1)
-    cnt = np.sum(~np.isnan(win), axis=-1)
-    val[cnt < min_periods] = np.nan
-    out[w - 1:] = val
+            val = f(win, axis=-1)
+        cnt = np.sum(~np.isnan(win), axis=-1)
+        val[cnt < min_periods] = np.nan
+        out[w - 1:, j:j + step] = val
     return out
 
 
@@ -179,6 +190,11 @@ def f_intraday_mom(p):
     return rolling(intra, 5, "sum", 4)
 
 
+def f_intraday_rev(p):
+    """minus last 5 days' summed intraday (open->close) returns: fade the intraday movers"""
+    return -f_intraday_mom(p)
+
+
 def f_52w_high(p):
     """closeness to the 52-week high (George & Hwang)"""
     with np.errstate(all="ignore"):
@@ -193,7 +209,7 @@ def f_volume_shock(p):
 
 FACTORS = {"rev_1": _f_rev(1), "rev_5": _f_rev(5), "rev_21": _f_rev(21), "mom_12_1": f_mom_12_1,
            "lowvol": f_lowvol, "max": f_max, "overnight_rev": f_overnight_rev,
-           "intraday_mom": f_intraday_mom, "high_52w": f_52w_high, "volume_shock": f_volume_shock}
+           "intraday_mom": f_intraday_mom, "intraday_rev": f_intraday_rev, "high_52w": f_52w_high, "volume_shock": f_volume_shock}
 
 
 # ---- universe and costs -----------------------------------------------------------------------
@@ -280,9 +296,11 @@ def _rank(a: np.ndarray) -> np.ndarray:
 
 def factor_test(p: Panel, score: np.ndarray, mask: np.ndarray, hold: int = 5, quantiles: int = 5,
                 cost: str | float = "cs", impact_dollars: float = 0.0, min_names: int = 20,
-                name: str = "factor", offset: int = 0) -> FactorResult:
+                name: str = "factor", offset: int = 0, buffer: int = 0) -> FactorResult:
     """Rebalance every `hold` days. cost: flat bps per side, or "cs" for the per-stock
-    Corwin-Schultz half spread (capped at 300 bps). impact_dollars > 0 adds square-root impact
+    Corwin-Schultz half spread (capped at 300 bps). buffer > 0 keeps a held name until it falls
+    more than `buffer` quantiles from its entry quantile (enter in the top quantile, exit only below
+    it by `buffer`), which cuts turnover a lot for fast signals. impact_dollars > 0 adds square-root impact
     for that position size: 0.8 * daily vol * sqrt(dollars / ADV)."""
     T, N = p.C.shape
     hs = half_spread_bps(p) if cost == "cs" else None
@@ -311,6 +329,13 @@ def factor_test(p: Panel, score: np.ndarray, mask: np.ndarray, hold: int = 5, qu
         qr = np.array([rr[qi == q].mean() if (qi == q).any() else np.nan for q in range(quantiles)])
         idx = np.flatnonzero(ok)
         top, bot = idx[qi == quantiles - 1], idx[qi == 0]
+        if buffer:
+            held_l = np.flatnonzero(prev_w > 0)
+            held_s = np.flatnonzero(prev_w < 0)
+            q_of = np.full(N, -1)
+            q_of[idx] = qi
+            top = np.union1d(top, held_l[q_of[held_l] >= quantiles - 1 - buffer])
+            bot = np.union1d(bot, held_s[(q_of[held_s] >= 0) & (q_of[held_s] <= buffer)])
         w = np.zeros(N)
         w[top] = 1 / len(top)
         w[bot] = -1 / len(bot)
@@ -324,14 +349,17 @@ def factor_test(p: Panel, score: np.ndarray, mask: np.ndarray, hold: int = 5, qu
                 imp = 0.8 * np.nan_to_num(vol[entry], nan=0.03) * np.sqrt(impact_dollars / np.nan_to_num(dv[entry], nan=1e6)) * 1e4
             c = c + np.minimum(imp, 500)
         cost_ret = float((traded * c).sum()) / 1e4
-        gross = qr[-1] - qr[0]
+        r_full = np.full(N, np.nan)
+        r_full[idx] = rr
+        long_r, short_r = float(np.mean(r_full[top])), float(np.mean(r_full[bot]))
+        gross = long_r - short_r
         ew = float(rr.mean())
         long_cost = float((np.abs(np.where(w > 0, w, 0) - np.where(prev_w > 0, prev_w, 0)) * c).sum()) / 1e4
         periods.append(p.dates[d])
         qret.append(qr)
         ls.append(gross)
         lsn.append(gross - cost_ret)
-        lon.append(qr[-1] - long_cost - ew)
+        lon.append(long_r - long_cost - ew)
         ics.append(np.corrcoef(_rank(s), _rank(rr))[0, 1])
         names.append(min(len(top), len(bot)))
         tos.append(traded.sum() / 2)

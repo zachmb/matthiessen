@@ -255,7 +255,9 @@ class Universe:
         cache: dict[str, int] = {}
 
         def rows():
-            with Path(path).open() as f:
+            import gzip
+            opener = gzip.open if str(path).endswith(".gz") else open
+            with opener(path, "rt") as f:
                 for r in csv.DictReader(f):
                     k = r["date"][:10]
                     d = cache.get(k)
@@ -490,8 +492,11 @@ class CostModel:
         self._est = estimator
         if self._est is None and use_spread and panel is not None:
             try:
+                from functools import partial
                 from .spread import estimate_half_spread_bps
-                self._est = estimate_half_spread_bps
+                # "cs-neg": plain Corwin-Schultz (negatives zeroed daily) reads ~35 bps for megacaps
+                # whose real half spread is ~1 bp, which would make every strategy look too costly
+                self._est = partial(estimate_half_spread_bps, method="cs-neg")
             except Exception:
                 self._est = None
         self._cache: dict[str, tuple[list[int], list[float]] | None] = {}
@@ -514,6 +519,7 @@ class CostModel:
                 for k, v in (raw.items() if hasattr(raw, "items") else raw):    # {date: bps} or [(date, bps)]
                     if v is None or math.isnan(v):
                         continue
+                    v = max(float(v), 2.0)                               # floor: 2 bps per side
                     if isinstance(k, str):
                         k = date.fromisoformat(k[:10])
                     elif isinstance(k, datetime):

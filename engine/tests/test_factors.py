@@ -58,6 +58,18 @@ class FactorTest(unittest.TestCase):
         self.assertLess(b.stats["net"]["ann_ret"], a.stats["net"]["ann_ret"])
         self.assertGreater(a.stats["turnover"], 0.5)
 
+    def test_buffer_cuts_turnover_keeps_edge(self):
+        p, sig = panel(edge=0.004)
+        # make the signal persistent so buffering has something to keep
+        sm = F.rolling(sig, 5, "mean", 1)
+        mask = F.universe_mask(p, min_price=1, min_dv=0, min_history=5)
+        a = F.factor_test(p, sm, mask, hold=1, cost=10.0)
+        b = F.factor_test(p, sm, mask, hold=1, cost=10.0, buffer=1)
+        self.assertLess(b.stats["turnover"], a.stats["turnover"] * 0.8)
+        self.assertGreater(b.stats["gross"]["t"], 3)
+        z = F.factor_test(p, sm, mask, hold=1, cost=10.0, buffer=0)
+        self.assertAlmostEqual(z.stats["net"]["ann_ret"], a.stats["net"]["ann_ret"])
+
     def test_universe_uses_yesterday(self):
         p, _ = panel(T=100, N=30)
         p.V[:, 0] = 1.0                      # illiquid ...

@@ -15,7 +15,10 @@ NEWS_URL = "https://data.alpaca.markets/v1beta1/news"
 
 
 def _rfc3339(ts) -> str:
-    return to_utc_naive(ts).strftime("%Y-%m-%dT%H:%M:%SZ")
+    from datetime import timezone
+    from zoneinfo import ZoneInfo
+    et = to_utc_naive(ts).replace(tzinfo=ZoneInfo("America/New_York"))     # engine time -> UTC for the API
+    return et.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _headers() -> dict:

@@ -1,6 +1,6 @@
 # The compute cluster
 
-The research Mac minis can work on one job together: a parameter sweep, a grid of factor
+The research machines (Mac minis and PCs) can work on one job together: a parameter sweep, a grid of factor
 tests, or a batch of news items to score. This page explains how that works and how to run it.
 The code is in `engine/mtc/cluster/`; the commands are `mtc cluster ...`.
 
@@ -25,11 +25,17 @@ You submit work from any machine with `mtc cluster sweep ...`; it prints the sam
 | **prod** mini | the trading engine, ledgers, daily job | the coordinator; workers (see below) |
 | one **research** mini | the coordinator, and a worker | |
 | every other **research** mini | a worker, and usually a model server (MLX) | |
+| every **research** PC (Linux, WSL2 or Windows) | a worker, and usually a model server on its GPUs | anything prod |
 
 **Prod is protected.** Set `MTC_ROLE=prod` in `/opt/mtc/env` on the prod box. With that set,
 `mtc cluster serve` refuses to start, and `mtc cluster worker` refuses to start unless you pass
 both `--allow-prod` and `--max-cores N`. In that case it runs at nice 15 or lower priority and
 never more than N jobs. The recommendation is simpler: don't run a worker on prod at all.
+
+**Windows boxes are never prod.** The prod role (engine, ledgers, broker keys, launchd jobs) is
+built and tested for the Mac. A Windows PC reboots for updates on its own schedule and the
+worker cannot guarantee low priority there, so a worker refuses to start with `MTC_ROLE=prod`
+on Windows, even with `--allow-prod`. Leave `MTC_ROLE=research` on every PC.
 
 ## Setting it up
 
@@ -61,6 +67,9 @@ never more than N jobs. The recommendation is simpler: don't run a worker on pro
    To keep it running across reboots, install `infra/com.matthiessen.worker.plist` (the
    instructions are at the top of that file). It runs the worker at low priority and restarts
    it if it crashes.
+
+   On a Linux PC use `infra/systemd/mtc-worker.service` instead; on Windows see "PCs in the
+   cluster" below.
 
 4. **Allow the port in the Tailscale ACL** (`infra/tailscale-acl.json`): research machines and
    members need to reach `tag:research:8788`. Prod does not.
@@ -124,6 +133,8 @@ Things to know:
 - Job payloads hold paths relative to the `engine/` directory, so the checkout can live in a
   different place on each mini. Data outside the checkout must be under a shared root, by
   default `/Users/Shared/mtc` (override with `MTC_CLUSTER_DATA_ROOTS=/a:/b`).
+  On a PC that path does not exist: set `MTC_CLUSTER_DATA_ROOTS` there (separate several with
+  `:` on Linux and `;` on Windows).
 - Record new prices on one mini, then sync the others. While data is being recorded, versions
   change constantly and workers will refuse jobs submitted a minute ago.
 - The first hash of a large price directory reads every file (a few seconds for a few GB).
@@ -139,8 +150,11 @@ model.
 The worker picks its slots (jobs at once) like this:
 
 ```
-slots = min(cores - 1,  --max-cores if given,  (memory - reserve) / memory per slot)
+slots = min(cores - 1 - reserved cores,  --max-cores if given,  (memory - reserve) / memory per slot)
 ```
+
+- `--reserve-cores`: cores left alone for a model server on the same machine. The default is
+  0 on a Mac and 2 per NVIDIA GPU on a PC (see "PCs in the cluster").
 
 - `--reserve-mem-gb`: what the model server on this mini uses. Look at its memory in Activity
   Monitor and round up.
@@ -166,14 +180,62 @@ Apple-silicon minis have fast and slow cores. Run `mtc cluster bench` on each ki
 times a fixed set of backtests on one core and on all cores and prints trials per minute, so
 you can work out what another mini would add (`--minis N` does the multiplication).
 
+## PCs in the cluster
+
+A worker runs the same on a Linux PC, in WSL2 and on Windows. It detects the machine itself:
+memory from `/proc/meminfo` (Linux) or the Windows API, usable cores from the CPU affinity
+mask on Linux, and NVIDIA GPUs from `nvidia-smi` when the driver is installed. The GPUs and
+their VRAM show up in `mtc cluster status`.
+
+**Backtests use the CPU, models use the GPU, but they still share the machine.** A model
+server needs a few CPU cores to feed its GPUs. If backtests fill every core, the model's
+answers get slow. So on a machine with NVIDIA GPUs the worker leaves 2 cores per GPU alone
+by default. Change it with `--reserve-cores N`; use `--reserve-cores 0` on a GPU box that
+serves no model.
+
+| PC | Also serving | Command |
+|---|---|---|
+| 32 cores, 2 GPUs | a model on the GPUs | `mtc cluster worker` (27 slots: 32 - 1 - 2×2) |
+| 32 cores, 2 GPUs | nothing | `mtc cluster worker --reserve-cores 0` (31 slots) |
+| 16 cores, 1 GPU | a model members use interactively | `mtc cluster worker --reserve-cores 6` |
+
+On a PC the model's weights are in VRAM, not system memory, so `--reserve-mem-gb` is usually
+small there (a few GB for the server process). It matters on a PC only if llama.cpp or Ollama
+keeps part of a model in system memory.
+
+VRAM does not pool across machines any more than memory does: each model is a whole copy on
+one machine, and the cluster total only says how many copies fit. See
+[LOCAL-AI.md](LOCAL-AI.md).
+
+**Linux.** Install `infra/systemd/mtc-worker.service` (instructions at the top of the file).
+It runs the worker at low priority and, on `systemctl stop`, lets running jobs finish.
+
+**Windows.** WSL2 is the easy route: it counts as Linux, and everything on this page works
+unchanged. Running natively also works, with these differences:
+
+- There is no `os.nice`. The worker lowers its priority with `psutil` if it is installed
+  (`pip install psutil`); otherwise it logs a line and runs at normal priority.
+- Stop it with Ctrl-C, Ctrl-Break or the STOP file. Windows has no SIGTERM, so a plain "end
+  task" kills it mid-job (the jobs are then retried elsewhere).
+- At most 61 jobs at once (a Python limit on Windows), and `load` shows `-` in the status.
+- To run it at boot, wrap `mtc cluster worker` with [NSSM](https://nssm.cc) or a Task
+  Scheduler task that runs at startup. Set `MTC_CLUSTER_URL`, `MTC_CLUSTER_TOKEN` and
+  `MTC_ROLE=research` as environment variables of that service, not in a file in the repo.
+- `mtc cluster sync` needs rsync, which Windows does not have. Use WSL2, or install rsync
+  (MSYS2 or cwRsync) and pass `--to` as a relative path. Without rsync the command says so
+  and copies nothing.
+- Run `git config core.autocrlf false` in the checkout before the first pull. Otherwise git
+  rewrites line endings, the config files hash differently, and the worker refuses every job.
+
 ## Reading `mtc cluster status`
 
 ```
-workers (2 heard from in the last 2 minutes)
-  name             role     cores mem GB  load    jobs   seen  notes
-  research-1       research    14     64   9.8   10/13     1s
-  research-2       research    14     64   1.2    0/9     2s  refused 4 (stale code/data): data_version mismatch: ...
-  total: 22 slots, 28 cores, 128 GB
+workers (3 heard from in the last 2 minutes)
+  name             role     os      cores mem GB vram GB  load    jobs   seen  notes
+  pc-1             research linux      32    128      32   4.1    6/27     1s  2x RTX 5080
+  research-1       research macos      14     64       -   9.8   10/13     1s
+  research-2       research macos      14     64       -   1.2    0/9     2s  refused 4 (stale code/data): data_version mismatch: ...
+  total: 49 slots, 60 cores, 256 GB memory, 32 GB VRAM on 2 NVIDIA GPUs
 queue
   sweep_trial    queued   412  running   10  done    588  failed    0
 groups (newest first)
@@ -182,6 +244,9 @@ groups (newest first)
 
 - **workers**: every worker that contacted the coordinator in the last two minutes. A mini
   missing from this list is off, asleep, or its worker is stopped.
+  - `vram GB` is the memory of the machine's NVIDIA GPUs added up (`-` on a Mac, where the GPU
+    uses the same memory as everything else). It is not used by backtests; it tells you what
+    models the machine could serve.
   - `jobs` is running/slots. `load` is the machine's load average: well above `cores` means
     something else is using the machine too.
   - `refused ...` means the mini's code or data is out of date. Run `git pull` and
@@ -201,7 +266,7 @@ groups (newest first)
 | A job's request is wrong (unknown strategy, bad path) | Failed at once, no retry. |
 | The same result arrives twice | The first is kept, the second is acknowledged and dropped. |
 | The coordinator restarts | Workers keep their jobs, retry every 10 s, and deliver the results when it is back. |
-| You need a mini back | `touch engine/state/cluster/STOP` (or SIGTERM): it finishes its current jobs and takes no more. Remove the file to resume. |
+| You need a machine back | `touch engine/state/cluster/STOP` (or SIGTERM; on Windows create the file or press Ctrl-C): it finishes its current jobs and takes no more. Remove the file to resume. |
 
 Worker logs are in `engine/state/cluster/worker.log`.
 

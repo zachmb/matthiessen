@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Check every local model server: is it up, how slow is it, how fast does it generate?
 
-    python3 infra/llm/healthcheck.py                    # every (mini, model) in machines.toml
+    python3 infra/llm/healthcheck.py                    # every (machine, model) in machines.toml
+    python3 infra/llm/healthcheck.py --host pc-1        # one machine; --backend vllm: one kind of server
     python3 infra/llm/healthcheck.py --router           # also the router, as a member sees it
     python3 infra/llm/healthcheck.py --url http://research-2:8080/v1 --model some/model-id
     python3 infra/llm/healthcheck.py --json             # machine-readable
@@ -10,8 +11,12 @@ For each server: GET /v1/models, then one small completion. Prints the time to a
 tokens per second. Run it twice: the first request after a restart includes loading the model
 into memory. Exit status is 1 if anything is down (so it can page from cron or launchd).
 
-The minis take no key. For --router the key comes from MTC_LLM_KEY in the environment.
-Run this from a machine that can reach the model ports (the router mini, or a founder's laptop).
+Works the same for every backend (mlx, ollama, vllm, llamacpp): they all speak the OpenAI API.
+vLLM and llama-server answer /v1/models only once the model is loaded, so a server that is
+still loading shows as DOWN for the first minute or so after a start.
+
+The model servers take no key. For --router the key comes from MTC_LLM_KEY in the environment.
+Run this from a machine that can reach the model ports (the router machine, or a founder's laptop).
 """
 from __future__ import annotations
 
@@ -66,10 +71,18 @@ def check(api_base: str, model: str, key: str = "", timeout: float = 120.0, max_
     return out
 
 
+def label_for(s: dict) -> str:
+    """"fast @ pc-2:8080 (vllm, GPU 0,1)" for one inventory.servers() entry."""
+    place = s["backend"]
+    if s.get("gpu_ids") is not None:
+        place += ", GPU " + ",".join(str(i) for i in s["gpu_ids"])
+    return f"{s['alias']} @ {s['host']}:{s['port']} ({place})"
+
+
 def fmt(label: str, r: dict) -> str:
     if not r["ok"]:
-        return f"DOWN  {label:<34} {r['error']}"
-    return (f"ok    {label:<34} {r['latency_s']:6.1f} s  {r['completion_tokens']:4d} tokens  "
+        return f"DOWN  {label:<40} {r['error']}"
+    return (f"ok    {label:<40} {r['latency_s']:6.1f} s  {r['completion_tokens']:4d} tokens  "
             f"{r['tokens_per_sec']:6.1f} tok/s")
 
 
@@ -78,6 +91,8 @@ def main(argv=None) -> int:
     ap.add_argument("-i", "--inventory", default=str(inventory.DEFAULT))
     ap.add_argument("--url", help="check one OpenAI-compatible base URL instead of the inventory")
     ap.add_argument("--model", default="default", help="model id to ask for with --url")
+    ap.add_argument("--host", help="only this machine from the inventory")
+    ap.add_argument("--backend", choices=sorted(inventory.BASE_PORT), help="only servers of this kind")
     ap.add_argument("--router", action="store_true", help="also check each alias through the router")
     ap.add_argument("--timeout", type=float, default=120.0)
     ap.add_argument("--max-tokens", type=int, default=96)
@@ -94,8 +109,13 @@ def main(argv=None) -> int:
         except (OSError, ValueError, KeyError) as e:
             print(f"error: {e}", file=sys.stderr)
             return 2
+        servers = [s for s in servers if (not a.host or s["host"] == a.host)
+                   and (not a.backend or s["backend"] == a.backend)]
+        if not servers:
+            print("error: no server in the inventory matches --host/--backend", file=sys.stderr)
+            return 2
         for s in servers:
-            targets.append((f"{s['alias']} @ {s['host']}:{s['port']} ({s['backend']})", s["api_base"], s["model"], ""))
+            targets.append((label_for(s), s["api_base"], s["model"], ""))
         if a.router:
             r = inv["router"]
             base = f"http://{r.get('host', '127.0.0.1')}:{r.get('port', 4000)}/v1"

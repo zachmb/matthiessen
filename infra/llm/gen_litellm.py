@@ -3,11 +3,17 @@
 
     python3 infra/llm/gen_litellm.py                      # machines.toml -> litellm.yaml
     python3 infra/llm/gen_litellm.py -i my.toml -o -      # print instead
+    python3 infra/llm/gen_litellm.py --env pc-1           # the serve-*.sh settings for one machine
 
-Every (mini, model) pair becomes one model_list entry. Entries that share a model_name are
-load-balanced by LiteLLM, so putting the same alias on three minis triples its capacity. A
-dead mini is cooled down and skipped; [router].fallbacks says which alias to try when every
+Every (machine, model) pair becomes one model_list entry. Entries that share a model_name are
+load-balanced by LiteLLM, so putting the same alias on three machines triples its capacity. A
+dead machine is cooled down and skipped; [router].fallbacks says which alias to try when every
 server for a model is unavailable.
+
+Machines are Macs (MLX or Ollama, checked against unified memory) and PCs (vLLM, llama.cpp or
+Ollama, checked against the VRAM of the GPUs in that one machine). Every entry is a whole copy
+of a model on one machine; a placement that does not fit is refused, never split across
+machines.
 
 The only secret, the router's master key, is read by LiteLLM from the environment
 (LITELLM_MASTER_KEY); it is never written to the file.
@@ -21,6 +27,36 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import inventory  # noqa: E402
+
+
+def where(s: dict) -> str:
+    """"vllm on pc-2, GPU 0,1 (tensor-parallel 2)" for the comment next to each entry."""
+    text = f"{s['backend']} on {s['host']}"
+    if s.get("gpu_ids") is not None:
+        text += ", GPU " + ",".join(str(i) for i in s["gpu_ids"])
+        if s.get("tensor_parallel", 1) > 1:
+            text += f" (tensor-parallel {s['tensor_parallel']})"
+    return text
+
+
+def render_env(inv: dict, host: str) -> str:
+    """What to put in the env file(s) on `host` so serve-<backend>.sh starts exactly the
+    placement the router config was generated for."""
+    mine = [s for s in inventory.servers(inv) if s["host"] == host]
+    if not mine:
+        raise ValueError(f"no machine {host!r} with models in the inventory")
+    backend, lines = mine[0]["backend"], []
+    if backend == "ollama":                      # one process serves every model
+        env = inventory.launch_env(mine[0])
+        env["LLM_OLLAMA_MODELS"] = '"' + " ".join(s["model"] for s in mine) + '"'
+        lines.append(f"# /opt/mtc/llm.env on {host} (infra/llm/serve-ollama.sh)")
+        lines += [f"{k}={v}" for k, v in env.items()]
+    else:
+        for s in mine:
+            lines.append(f"# /opt/mtc/llm-{s['alias']}.env on {host} (infra/llm/serve-{backend}.sh): {s['alias']}, {where(s)}")
+            lines += [f"{k}={v}" for k, v in inventory.launch_env(s).items()]
+            lines.append("")
+    return "\n".join(lines).rstrip("\n") + "\n"
 
 
 def render(inv: dict) -> str:
@@ -39,19 +75,19 @@ def render(inv: dict) -> str:
         lines += [
             f"  - model_name: {s['alias']}",
             "    litellm_params:",
-            f"      model: openai/{s['model']}          # {s['backend']} on {s['host']}",
+            f"      model: openai/{s['model']}          # {where(s)}",
             f"      api_base: {s['api_base']}",
-            "      api_key: none                      # the minis take no key; Tailscale is the gate",
+            "      api_key: none                      # model servers take no key; Tailscale is the gate",
             "    model_info:",
             f"      id: {s['alias']}@{s['host']}",
         ]
     lines += [
         "",
         "router_settings:",
-        "  routing_strategy: least-busy            # send each request to the mini with fewest in flight",
+        "  routing_strategy: least-busy            # send each request to the machine with fewest in flight",
         f"  num_retries: {int(r.get('retries', 2))}",
         f"  timeout: {int(r.get('timeout', 600))}",
-        "  allowed_fails: 2                        # then the mini is rested for cooldown_time seconds",
+        "  allowed_fails: 2                        # then the machine is rested for cooldown_time seconds",
         "  cooldown_time: 30",
     ]
     fallbacks = {k: [a for a in v if a in aliases] for k, v in (r.get("fallbacks") or {}).items() if k in aliases}
@@ -80,9 +116,13 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("-i", "--inventory", default=str(inventory.DEFAULT))
     ap.add_argument("-o", "--out", default=str(inventory.HERE / "litellm.yaml"), help='file, or "-" for stdout')
+    ap.add_argument("--env", metavar="HOST", help="print the serve-*.sh settings for one machine and write nothing")
     a = ap.parse_args(argv)
     try:
         inv = inventory.load(a.inventory)
+        if a.env:
+            sys.stdout.write(render_env(inv, a.env))
+            return 0
         text = render(inv)
     except (OSError, ValueError, KeyError) as e:
         print(f"error: {e}", file=sys.stderr)

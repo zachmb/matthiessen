@@ -5,10 +5,11 @@ evidence and the test results.
 Cross-sectional: the engine calls on_bars once per day with every symbol's bar. All state is
 kept per symbol, so a day costs one signal lookup per symbol and nothing more.
 
-Timing on daily bars: on_bars runs at the close of day t and sees signals stamped up to then;
-the order fills at the open of t+1. A surprise filed after the close of day d is therefore
-first seen at the close of d+1 and bought at the open of d+2, one session later than the
-ideal entry in the event study (`mtc event-study --entry-lag 1` measures exactly this).
+Timing on daily bars: with enter_at_open (the default), pre_open runs at 09:25 each day and
+buys surprises that arrived since the last check at that day's open, so an after-close filing on
+day d is bought at the open of d+1 (what `mtc event-study` measures). On real data that one
+session was worth about 1.2%/yr. on_bars at the close also catches intraday filings, for the
+next open. With enter_at_open = false, entries wait for the close (`--entry-lag 1`).
 
 Params (config/allocations.toml):
   kind               signal kind in the SignalStore                       "sue"
@@ -23,6 +24,7 @@ Params (config/allocations.toml):
   window_days        trailing window for the breakpoints                   365
   min_history        signals needed in the window before trading           30
   max_signal_age_days  ignore a signal first seen this many days late      5
+  enter_at_open      enter at the open after the news (pre_open hook)      true
 
 The strategy's limits must allow it: max_gross >= max_names x dollars_per_name, and
 max_position / max_order_qty >= dollars_per_name / min_price shares.
@@ -55,6 +57,7 @@ class PEAD(Strategy):
         self.min_dollar_volume = float(p.get("min_dollar_volume", 1e6))
         self.max_names = int(p.get("max_names", 40))
         self.max_age = timedelta(days=float(p.get("max_signal_age_days", 5)))
+        self.enter_at_open = bool(p.get("enter_at_open", True))
         self._bp = TrailingBreakpoints(timedelta(days=float(p.get("window_days", 365))),
                                        int(p.get("min_history", 30)))
         self._last_bar = {}         # symbol -> timestamp of its previous bar
@@ -63,11 +66,11 @@ class PEAD(Strategy):
         self._closing = set()       # symbols we are getting out of
 
     # ---- helpers ------------------------------------------------------------------
-    def _new_signals(self, ts, bars, ctx):
-        """Signals that arrived since each symbol's previous bar: [(signal ts, symbol, value)]."""
+    def _new_signals(self, ts, symbols, ctx):
+        """Signals that arrived since each symbol's previous check: [(signal ts, symbol, value)]."""
         out = []
         two_days = timedelta(days=2)
-        for sym in bars:
+        for sym in symbols:
             prev = self._last_bar.get(sym)
             self._last_bar[sym] = ts
             # Look back to the previous bar, so a Friday-evening filing is found on Monday.
@@ -86,11 +89,10 @@ class PEAD(Strategy):
             return False
         return sum(b.close * b.volume for b in recent) / len(recent) >= self.min_dollar_volume
 
-    # ---- the strategy -------------------------------------------------------------
-    def on_bars(self, ts, bars, ctx):
-        # 1. Rank today's new signals against the trailing year of signals seen before today.
+    def _wanted(self, ts, symbols, ctx):
+        """Rank new signals against the trailing year of signals seen before them."""
         wanted = []
-        new = self._new_signals(ts, bars, ctx)
+        new = self._new_signals(ts, symbols, ctx)
         for sig_ts, sym, value in new:
             pct = self._bp.rank(ts, value)
             if pct is None or ts - sig_ts > self.max_age:
@@ -101,6 +103,46 @@ class PEAD(Strategy):
                 wanted.append((abs(pct - 0.5), sym, -1))
         for _, _, value in new:
             self._bp.add(ts, value)
+        return wanted
+
+    def _open(self, wanted, price_of, ctx, targets):
+        """Open new positions, strongest surprises first, while there is room."""
+        wanted.sort(key=lambda w: (-w[0], w[1]))
+        for _, sym, side in wanted:
+            if sym in self._held:
+                held = self._held[sym]
+                if (held[0] > 0) == (side > 0):
+                    held[1] = 0                         # a fresh surprise the same way: restart the clock
+                else:
+                    del self._held[sym]                 # it reversed: get out
+                    self._closing.add(sym)
+                    targets[sym] = 0
+                continue
+            if len(self._held) >= self.max_names or sym in self._closing:
+                continue
+            price = price_of(sym)
+            if price is None or price < self.min_price or not self._liquid(sym, ctx):
+                continue
+            shares = round(self.dollars / price)
+            if shares > 0:
+                self._held[sym] = [side * shares, 0]
+
+    # ---- the strategy -------------------------------------------------------------
+    def pre_open(self, ts, ctx):
+        if not self.enter_at_open or not self._last_bar:
+            return None
+        targets = {}
+        def last_close(sym):
+            b = ctx.bars(sym, 1)
+            return b[-1].close if b else None
+        self._open(self._wanted(ts, list(self._last_bar), ctx), last_close, ctx, targets)
+        for sym, (shares, _) in self._held.items():
+            targets[sym] = shares
+        return targets
+
+    def on_bars(self, ts, bars, ctx):
+        # 1. Rank today's new signals against the trailing year of signals seen before today.
+        wanted = self._wanted(ts, bars, ctx)
 
         # 2. Age what we hold; close what has been held long enough or never filled.
         targets = {}
@@ -119,26 +161,8 @@ class PEAD(Strategy):
                 self._closing.add(sym)
                 targets[sym] = 0
 
-        # 3. Open new positions, strongest surprises first, while there is room.
-        wanted.sort(key=lambda w: (-w[0], w[1]))
-        for _, sym, side in wanted:
-            if sym in self._held:
-                held = self._held[sym]
-                if (held[0] > 0) == (side > 0):
-                    held[1] = 0                         # a fresh surprise the same way: restart the clock
-                else:
-                    del self._held[sym]                 # it reversed: get out
-                    self._closing.add(sym)
-                    targets[sym] = 0
-                continue
-            if len(self._held) >= self.max_names or sym in self._closing:
-                continue
-            price = bars[sym].close
-            if price < self.min_price or not self._liquid(sym, ctx):
-                continue
-            shares = round(self.dollars / price)
-            if shares > 0:
-                self._held[sym] = [side * shares, 0]
+        # 3. Open new positions (intraday news; after-close news is handled by pre_open).
+        self._open(wanted, lambda sym: bars[sym].close, ctx, targets)
 
         for sym, (shares, _) in self._held.items():
             targets[sym] = shares

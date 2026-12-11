@@ -110,7 +110,7 @@ Decision and date:
 
 ---
 
-## PEAD in small and mid caps        owner: TODO     status: testing
+## PEAD in small and mid caps        owner: TODO     status: testing (best candidate so far)
 
 **Claim.** Among US small and mid caps, stocks in the top fifth of standardized unexpected
 earnings (SUE) beat stocks in the bottom fifth over the 60 trading days after the announcement,
@@ -210,16 +210,53 @@ The limits must fit the parameters: `max_gross` at least `max_names x dollars_pe
 
 ### Results
 
-TODO: fill in from real data. Paste the command and the output for each rung.
+Run on 2026-12-11. Data: Yahoo daily prices for 5,627 current US listings (2012 to 2026), SUE
+from EDGAR for 3,641 companies (146,733 announcements, 2010 to 2026). Universe: price >= $5 and
+20-day median dollar volume >= $1M, decided with data through the day before ("liquid", about
+2,000 names), or dollar-volume ranks 500 to 3,000 ("small"). Costs: Corwin-Schultz half-spread
+(`cs-neg`, floored at 2 bps) plus 5 bps impact per side. Benchmark: equal-weight universe.
 
-1. Event study (`mtc event-study --kind sue ...`): TODO
-2. Calendar-time portfolio net of costs, including `--entry-lag 1` and the yearly table: TODO
-3. Engine backtest with realistic execution: TODO
-4. Sweep / walk-forward (trials, deflated Sharpe, PBO): TODO
-5. Paper: TODO
-6. Live: TODO
+**Caveat that applies to everything here: survivorship.** The ticker list is today's
+listings, so companies that died are missing. That flatters long books in absolute terms; the
+equal-weight benchmark has the same bias, so excess returns are less affected, but not immune.
 
-**Decision.** TODO
+1. Event study, `mtc event-study --kind sue --universe universe-liquid-w.csv.gz --benchmark ew`:
+   96,916 events measured. Mean abnormal return, top minus bottom quintile: +0.36% day 1,
+   +0.58% day 5, +0.80% day 20, +1.45% day 60. The drift is monotone across quintiles.
+2. Calendar-time portfolio, hold 60 days, quintiles:
+
+   | entry | long minus benchmark, net | long-short, net |
+   |---|---|---|
+   | first open after the news | +3.0%/yr, Sharpe 0.71, NW t 2.6 | +2.9%/yr, Sharpe 0.37, t 1.6 |
+   | one session later (`--entry-lag 1`) | +1.8%/yr, Sharpe 0.44, t 1.7 | +0.3%/yr |
+
+   Entering at the next open is worth about 1.2%/yr. The engine now does this with the
+   `pre_open` hook (strategies/pead.py, `enter_at_open = true`).
+   Shorting adds little after costs: use the long-only book against a hedge.
+   By year the excess return is noisy: negative in 2012, 2016, 2019, 2020, 2023 and 2025.
+3. Robustness grid (8 trials): quintile vs decile, hold 20 vs 60, liquid vs small. Long minus
+   benchmark net is positive in all 8 (Sharpe 0.17 to 0.71); hold 60 is clearly steadier than
+   hold 20. The pre-specified cell (quintile, 60 days, liquid) is also the best one.
+4. Things tried that failed: the earnings announcement return (EAR, the stock's own reaction)
+   has no drift after the reaction day in this sample (long-short gross +0.3%/yr); averaging EAR
+   and SUE ranks is worse than SUE alone. Logged as dead.
+5. Multiple testing: about 14 PEAD variants so far. PSR 99.6%; deflated Sharpe 86% at 14 trials
+   (78% at 30). Below the 95% promotion bar. First half of the sample Sharpe 0.85, second 0.65.
+6. Engine backtest with realistic execution, paper, live: not yet.
+
+**Decision (2026-12-11).** Keep testing, don't promote yet. It is the best candidate found and
+it fits the firm's size, but the edge is modest (about 3%/yr over the market) and the
+luck-adjusted evidence is short of the bar. Next: revenue surprises alongside EPS (Jegadeesh &
+Livnat 2006), a pre-registered hold-out year, and an Alpaca paper run once keys exist.
+
+### Price-factor screen (same data, `mtc factor-test`)
+
+Ten textbook price factors, rebalanced every 5 or 21 days, quintile long-short, net of the same
+costs. None is significant after costs. Best: 12-1 momentum, net Sharpe 0.33 (t 1.2). Weekly
+reversal earns +9.4%/yr gross (t 2.3) but turnover costs more than that; fading intraday moves
+earns about +10%/yr gross with the same problem. The turnover buffer (`--buffer`) is the next
+thing to try on those two. High-volatility stocks beat low-volatility ones here, the reverse of
+the usual finding, which is most likely survivorship (dead volatile companies are missing).
 
 ### References
 

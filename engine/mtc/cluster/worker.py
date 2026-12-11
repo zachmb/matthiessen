@@ -1,19 +1,23 @@
-"""A worker: leases jobs from the coordinator and runs them on this mini.
+"""A worker: leases jobs from the coordinator and runs them on this machine (Mac, Linux PC or
+Windows PC; WSL2 counts as Linux).
 
   mtc cluster worker --coordinator http://research-1:8788 [--slots N] [--kinds ...] [--nice 10]
+                     [--reserve-cores N]
 
 Up to `slots` jobs run at once in a process pool. While a job runs the worker heartbeats so the
 coordinator knows it is alive; if the worker dies the lease runs out and the job goes to another
-mini. To stop gracefully, send SIGTERM or create the STOP file: the worker stops taking jobs,
-finishes the ones it has, and exits.
+machine. To stop gracefully, send SIGTERM (Ctrl-C or Ctrl-Break on Windows) or create the STOP
+file: the worker stops taking jobs, finishes the ones it has, and exits.
 
 The production box is protected: with MTC_ROLE=prod the worker refuses to start unless
---allow-prod is given together with --max-cores, and then it runs at low priority.
+--allow-prod is given together with --max-cores, and then it runs at low priority. A Windows
+machine is never accepted as prod.
 """
 from __future__ import annotations
 
 import logging
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -46,26 +50,136 @@ def _sysctl(name: str) -> int | None:
         return None
 
 
-def detect() -> dict:
-    """Cores and memory of this machine. perf_cores is the number of performance cores on Apple
-    silicon (None elsewhere)."""
-    cores = os.cpu_count() or 1
-    mem, perf = None, None
-    if sys.platform == "darwin":
-        mem, perf = _sysctl("hw.memsize"), _sysctl("hw.perflevel0.logicalcpu")
-    else:
+def os_name(platform: str | None = None) -> str:
+    """"macos", "linux" (including WSL2) or "windows"; anything else is reported as it is."""
+    plat = sys.platform if platform is None else platform
+    if plat == "darwin":
+        return "macos"
+    if plat in ("win32", "cygwin"):
+        return "windows"
+    return "linux" if plat.startswith("linux") else plat
+
+
+def parse_meminfo(text: str) -> int | None:
+    """Total memory in bytes from the text of /proc/meminfo ("MemTotal:  65806308 kB")."""
+    for line in text.splitlines():
+        if line.startswith("MemTotal:"):
+            parts = line.split()
+            try:
+                return int(parts[1]) * (1024 if len(parts) > 2 and parts[2].lower() == "kb" else 1)
+            except (IndexError, ValueError):
+                return None
+    return None
+
+
+def _mem_linux(path: str = "/proc/meminfo") -> int | None:
+    try:
+        mem = parse_meminfo(Path(path).read_text())
+    except OSError:
+        mem = None
+    if mem is None:
         try:
             mem = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
         except (ValueError, OSError, AttributeError):
             pass
-    return {"cores": cores, "perf_cores": perf, "mem_gb": round(mem / 2 ** 30, 1) if mem else None}
+    return mem
 
 
-def check_role(allow_prod: bool = False, max_cores: int | None = None, env=None) -> str:
+def _mem_windows() -> int | None:
+    """Physical memory in bytes from GlobalMemoryStatusEx (ctypes, no extra package)."""
+    try:
+        import ctypes
+
+        class MEMORYSTATUSEX(ctypes.Structure):
+            _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+                        ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                        ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                        ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                        ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+        st = MEMORYSTATUSEX()
+        st.dwLength = ctypes.sizeof(MEMORYSTATUSEX)
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st)):
+            return int(st.ullTotalPhys)
+    except (OSError, AttributeError, ImportError, ValueError):
+        pass
+    return None
+
+
+def usable_cores() -> int:
+    """Cores this process may actually use. On Linux that is the affinity mask, which is
+    smaller than the machine inside a container, a cgroup cpuset or under taskset."""
+    try:
+        n = len(os.sched_getaffinity(0))
+        if n:
+            return n
+    except (AttributeError, OSError):
+        pass
+    return os.cpu_count() or 1
+
+
+NVIDIA_SMI_ARGS = ["--query-gpu=name,memory.total", "--format=csv,noheader,nounits"]
+
+
+def parse_nvidia_smi(text: str) -> list[dict]:
+    """[{"name", "vram_gb"}, ...] from `nvidia-smi --query-gpu=name,memory.total
+    --format=csv,noheader,nounits` (one "name, MiB" line per GPU). Lines that don't parse are
+    skipped."""
+    gpus = []
+    for line in text.splitlines():
+        name, _, mib = line.strip().rpartition(",")
+        try:
+            vram = float(mib.strip())
+        except ValueError:
+            continue
+        if name.strip():
+            gpus.append({"name": name.strip(), "vram_gb": round(vram / 1024, 1)})
+    return gpus
+
+
+def detect_gpus(run=subprocess.run, which=shutil.which) -> list[dict]:
+    """NVIDIA GPUs in this machine, or [] when there is no nvidia-smi (every Mac, and PCs
+    without the driver) or it fails."""
+    exe = which("nvidia-smi")
+    if not exe:
+        return []
+    try:
+        out = run([exe, *NVIDIA_SMI_ARGS], capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return parse_nvidia_smi(out.stdout or "") if out.returncode == 0 else []
+
+
+def detect(platform: str | None = None) -> dict:
+    """Cores, memory and GPUs of this machine.
+      cores       cores this process may use (Linux: the affinity mask)
+      perf_cores  performance cores on Apple silicon (None elsewhere)
+      mem_gb      system memory. On a Mac this is the unified memory the GPU shares; on a PC
+                  it is separate from the GPUs' own memory.
+      os          "macos", "linux" (also WSL2) or "windows"
+      gpus        NVIDIA GPUs as [{"name", "vram_gb"}] ([] on Macs)
+      vram_gb     their memory added up (None without NVIDIA GPUs)"""
+    plat = sys.platform if platform is None else platform
+    name = os_name(plat)
+    mem, perf = None, None
+    if name == "macos":
+        mem, perf = _sysctl("hw.memsize"), _sysctl("hw.perflevel0.logicalcpu")
+    elif name == "windows":
+        mem = _mem_windows()
+    else:
+        mem = _mem_linux()
+    gpus = [] if name == "macos" else detect_gpus()
+    return {"cores": usable_cores(), "perf_cores": perf, "mem_gb": round(mem / 2 ** 30, 1) if mem else None,
+            "os": name, "gpus": gpus, "vram_gb": round(sum(g["vram_gb"] for g in gpus), 1) if gpus else None}
+
+
+def check_role(allow_prod: bool = False, max_cores: int | None = None, env=None, platform: str | None = None) -> str:
     """Returns the machine's role. Raises ProdRefused on the prod box unless explicitly allowed
-    with a core cap."""
+    with a core cap, and always on Windows (the prod role is for the Mac/Linux box only)."""
     role = ((os.environ if env is None else env).get("MTC_ROLE") or "research").strip().lower()
     if role == "prod":
+        if os_name(platform) == "windows":
+            raise ProdRefused("MTC_ROLE=prod on a Windows machine: Windows boxes are research only "
+                              "(see docs/CLUSTER.md). Not starting.")
         if not allow_prod:
             raise ProdRefused("this machine is marked MTC_ROLE=prod: research jobs must not compete with "
                               "trading. Not starting. (Override: --allow-prod --max-cores N.)")
@@ -74,12 +188,28 @@ def check_role(allow_prod: bool = False, max_cores: int | None = None, env=None)
     return role
 
 
+GPU_RESERVE_CORES = 2                # cores left alone per NVIDIA GPU unless --reserve-cores says otherwise
+WINDOWS_MAX_SLOTS = 61               # ProcessPoolExecutor's limit on Windows
+
+
 def plan_slots(cores: int, mem_gb: float | None, slots: int | None = None, max_cores: int | None = None,
-               reserve_mem_gb: float = 0.0, mem_per_slot_gb: float = 2.0) -> int:
-    """How many jobs to run at once: asked-for slots (default: all cores but one), never more
-    than max_cores, and never more than fit in memory after reserve_mem_gb (what the model
-    server on this mini uses) at mem_per_slot_gb each."""
-    n = slots if slots else max(1, cores - 1)
+               reserve_mem_gb: float = 0.0, mem_per_slot_gb: float = 2.0, reserve_cores: int | None = None,
+               gpus: int = 0) -> int:
+    """How many jobs to run at once.
+
+    Default: all usable cores but one, minus reserve_cores. A model server on a GPU node still
+    needs CPU (tokenizing, scheduling, feeding the GPUs), and backtests filling every core make
+    its answers slow. So when reserve_cores is not given and the machine has NVIDIA GPUs,
+    GPU_RESERVE_CORES per GPU are left alone; pass reserve_cores=0 for a GPU node that serves
+    no model. An explicit `slots` is taken as asked, limited only by an explicit reserve_cores.
+    Never more than max_cores, and never more than fit in system memory after reserve_mem_gb
+    (what a model server holds in system memory: all of the model on a Mac, little on a GPU
+    node where the weights are in VRAM) at mem_per_slot_gb each. Always at least 1."""
+    reserve = max(0, reserve_cores) if reserve_cores is not None else GPU_RESERVE_CORES * max(0, gpus)
+    if slots:
+        n = min(slots, max(1, cores - reserve_cores)) if reserve_cores else slots
+    else:
+        n = max(1, cores - 1 - reserve)
     if max_cores:
         n = min(n, max_cores)
     if mem_gb and mem_per_slot_gb > 0:
@@ -87,13 +217,75 @@ def plan_slots(cores: int, mem_gb: float | None, slots: int | None = None, max_c
     return max(1, n)
 
 
+def stop_path(stop_file: str | Path | None, state_dir: str | Path, flavour=Path):
+    """Where the STOP file is: the given path (with ~ and environment variables such as
+    %USERPROFILE% or $HOME expanded) or <state>/cluster/STOP. Built with pathlib, so Windows
+    drive letters, backslashes and UNC paths work."""
+    if stop_file:
+        p = flavour(os.path.expandvars(str(stop_file)))
+        return p.expanduser() if hasattr(p, "expanduser") else p
+    return flavour(str(state_dir)) / "cluster" / "STOP"
+
+
+def lower_priority(nice: int, platform: str | None = None) -> str:
+    """Lower this process's priority (job processes inherit it). POSIX: os.nice. Windows has
+    no os.nice: use psutil when it is installed, otherwise carry on at normal priority and say
+    so. Returns what was done: "nice", "psutil", "skipped" or "failed"."""
+    if nice <= 0:
+        return "skipped"
+    if os_name(platform) != "windows" and hasattr(os, "nice"):
+        try:
+            os.nice(nice)
+            return "nice"
+        except OSError as e:
+            log.warning("could not lower priority: %s", e)
+            return "failed"
+    try:
+        import psutil
+    except ImportError:
+        log.warning("no os.nice on this platform and psutil is not installed: running at normal priority "
+                    "(pip install psutil, or start the worker with `start /belownormal`)")
+        return "skipped"
+    try:
+        cls = getattr(psutil, "IDLE_PRIORITY_CLASS" if nice >= PROD_MIN_NICE else "BELOW_NORMAL_PRIORITY_CLASS")
+        psutil.Process().nice(cls)                # children started later inherit these two classes
+        return "psutil"
+    except Exception as e:                        # psutil raises its own error types
+        log.warning("could not lower priority with psutil: %s", e)
+        return "failed"
+
+
+def install_stop_signals(handler, signal_module=None) -> list[str]:
+    """Call handler(signum, frame) on every stop signal this platform has: SIGTERM and SIGINT
+    everywhere, SIGBREAK (Ctrl-Break, and what service wrappers send) on Windows, where SIGTERM
+    is never delivered. Returns the names installed; one that cannot be set is skipped."""
+    import signal
+    sig = signal_module or signal
+    done = []
+    for name in ("SIGTERM", "SIGINT", "SIGBREAK"):
+        num = getattr(sig, name, None)
+        if num is None:
+            continue
+        try:
+            sig.signal(num, handler)
+            done.append(name)
+        except (ValueError, OSError, RuntimeError) as e:
+            log.warning("could not handle %s: %s", name, e)
+    return done
+
+
 def _init_process(nice_now: int) -> None:
     # One thread per job process: the slots are the parallelism. Must be set before numpy loads.
     for k in ("VECLIB_MAXIMUM_THREADS", "OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
         os.environ.setdefault(k, "1")
     import signal
-    signal.signal(signal.SIGINT, signal.SIG_IGN)     # the parent decides when to stop
-    signal.signal(signal.SIGTERM, signal.SIG_DFL)
+    for name, action in (("SIGINT", signal.SIG_IGN), ("SIGBREAK", signal.SIG_IGN),   # the parent decides when to stop
+                         ("SIGTERM", signal.SIG_DFL)):
+        if hasattr(signal, name):
+            try:
+                signal.signal(getattr(signal, name), action)
+            except (ValueError, OSError):
+                pass
 
 
 class Worker:
@@ -102,19 +294,22 @@ class Worker:
                  kinds: list[str] | None = None, max_cores: int | None = None, nice: int = 10,
                  allow_prod: bool = False, stop_file: str | Path | None = None, poll: float = 2.0,
                  executor: str = "process", reserve_mem_gb: float = 0.0, mem_per_slot_gb: float = 2.0,
-                 env=None, client: Client | None = None):
+                 env=None, client: Client | None = None, reserve_cores: int | None = None, hw: dict | None = None):
         self.role = check_role(allow_prod, max_cores, env)
         self.nice = max(nice, PROD_MIN_NICE) if self.role == "prod" else nice
-        self.hw = detect()
+        self.hw = hw or detect()
         self.name = name or socket.gethostname().split(".")[0]
         self.root = str(Path(root).resolve())
         self.state_dir = str(state_dir) if state_dir else str(Path(self.root) / "state")
-        self.slots = plan_slots(self.hw["cores"], self.hw["mem_gb"], slots, max_cores, reserve_mem_gb, mem_per_slot_gb)
+        self.slots = plan_slots(self.hw["cores"], self.hw.get("mem_gb"), slots, max_cores, reserve_mem_gb,
+                                mem_per_slot_gb, reserve_cores, len(self.hw.get("gpus") or []))
+        if self.hw.get("os") == "windows" and executor != "thread":
+            self.slots = min(self.slots, WINDOWS_MAX_SLOTS)
         unknown = set(kinds or []) - set(J.DEFAULT_KINDS)
         if unknown:
             raise ValueError(f"unknown or disabled job kinds {sorted(unknown)}; allowed: {', '.join(J.DEFAULT_KINDS)}")
         self.kinds = list(kinds or J.DEFAULT_KINDS)
-        self.stop_file = Path(stop_file) if stop_file else Path(self.state_dir) / "cluster" / "STOP"
+        self.stop_file = stop_path(stop_file, self.state_dir)
         self.poll = poll
         self.executor = executor
         self.client = client or Client(coordinator, token)
@@ -143,7 +338,7 @@ class Worker:
     def _info(self) -> dict:
         try:
             load = round(os.getloadavg()[0], 2)
-        except OSError:
+        except (OSError, AttributeError):           # Windows has no load average
             load = None
         return {"worker": self.name, "host": socket.gethostname(), **self.hw, "load": load, "slots": self.slots,
                 "kinds": self.kinds, "role": self.role, "nice": self.nice, "pid": os.getpid(),
@@ -242,9 +437,11 @@ class Worker:
     # ---- the loop -------------------------------------------------------------------------------
     def run(self) -> dict:
         self._pool = self._new_pool()
-        log.info("worker %s: %s slots on %s cores, %s GB, kinds %s, nice %s, role %s, coordinator %s",
-                 self.name, self.slots, self.hw["cores"], self.hw["mem_gb"], ",".join(self.kinds), self.nice,
-                 self.role, self.client.url)
+        gpus = self.hw.get("gpus") or []
+        log.info("worker %s (%s): %s slots on %s cores, %s GB, %s, kinds %s, nice %s, role %s, coordinator %s",
+                 self.name, self.hw.get("os"), self.slots, self.hw["cores"], self.hw.get("mem_gb"),
+                 f"{len(gpus)} GPU(s) with {self.hw.get('vram_gb')} GB VRAM" if gpus else "no NVIDIA GPU",
+                 ",".join(self.kinds), self.nice, self.role, self.client.url)
         last_beat, backoff = 0.0, 0.0
         try:
             while True:
@@ -302,17 +499,12 @@ def setup_logging(path: str | Path, verbose: bool = False) -> None:
 
 
 def main(worker: Worker) -> dict:
-    """Run a worker in the foreground: low priority, SIGTERM/SIGINT finish current jobs and exit."""
-    import signal
-    if worker.nice > 0:
-        try:
-            os.nice(worker.nice)                                   # inherited by the job processes
-        except OSError as e:
-            log.warning("could not lower priority: %s", e)
+    """Run a worker in the foreground at low priority. SIGTERM/SIGINT (and SIGBREAK on Windows)
+    finish the current jobs and exit."""
+    lower_priority(worker.nice)                                    # inherited by the job processes
 
     def on_signal(signum, _frame):
         log.info("signal %s: finishing current jobs, taking no more", signum)
         worker.stop()
-    signal.signal(signal.SIGTERM, on_signal)
-    signal.signal(signal.SIGINT, on_signal)
+    install_stop_signals(on_signal)
     return worker.run()

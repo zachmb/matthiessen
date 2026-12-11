@@ -16,7 +16,7 @@ Alpaca news / JSONL  ──▶  signal store (SQLite)  ──▶  local model sc
   environment. Re-running only adds new items.
 - **Anything else.** Write one JSON object per line with `id`, `ts`, `symbols`, `headline` and
   `body`, then run `mtc signals-import file.jsonl`. Use this for filings, transcripts, Reddit
-  posts and so on. Timestamps can carry a timezone (`Z`, `-05:00`). Everything is stored as UTC.
+  posts and so on. Timestamps can carry a timezone (`Z`, `-05:00`). Everything is stored as naive US/Eastern, the same clock as the bars; a timestamp without a zone is taken as Eastern.
 
 ## 2. Scoring on the Mac minis
 

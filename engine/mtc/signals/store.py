@@ -1,7 +1,7 @@
 """SQLite store for raw text items and the signals scored from them.
 
-Times are naive UTC everywhere (Alpaca bars and news are UTC). Anything timezone-aware is
-converted to naive UTC on the way in.
+Times are naive US/Eastern ("engine time"), like bars and fills. Anything timezone-aware (Alpaca
+news is UTC, "...Z") is converted to naive Eastern on the way in; naive input is taken as Eastern.
 
 The availability rule: a signal's `ts` is when it could have been acted on, i.e. the item's
 publish time plus scoring latency. It is never the publish time itself. Context.signals() only
@@ -29,17 +29,22 @@ CREATE INDEX IF NOT EXISTS items_ts ON items (ts);
 _FMT = "%Y-%m-%dT%H:%M:%S.%f"          # fixed width, so string order == time order
 
 
-def to_utc_naive(ts) -> datetime:
-    """datetime or ISO string (with or without Z/offset) -> naive UTC datetime."""
+def to_engine_naive(ts) -> datetime:
+    """datetime or ISO string (with or without Z/offset) -> naive US/Eastern (engine time).
+    Naive input is assumed to already be engine time."""
+    from zoneinfo import ZoneInfo
     if isinstance(ts, str):
         ts = datetime.fromisoformat(ts.strip().replace("Z", "+00:00"))
     if ts.tzinfo is not None:
-        ts = ts.astimezone(timezone.utc).replace(tzinfo=None)
+        ts = ts.astimezone(ZoneInfo("America/New_York")).replace(tzinfo=None)
     return ts
 
 
+to_utc_naive = to_engine_naive      # old name, kept for callers; the store is engine time now
+
+
 def _iso(ts) -> str:
-    return to_utc_naive(ts).strftime(_FMT)
+    return to_engine_naive(ts).strftime(_FMT)
 
 
 class SignalStore:

@@ -1,0 +1,41 @@
+# Cluster worker for a RESEARCH Linux PC (never install this on the prod box). The Linux
+# equivalent of com.matthiessen.worker.plist. See docs/CLUSTER.md.
+#
+# Install:
+#   sudo cp infra/systemd/mtc-worker.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now mtc-worker
+# Stop gracefully (finishes current jobs):  touch /opt/mtc/engine/state/cluster/STOP
+# Start again:                              rm /opt/mtc/engine/state/cluster/STOP
+# Logs:                                     journalctl -u mtc-worker -f  (and state/cluster/worker.log)
+#
+# No secrets in this file. The worker reads them from /opt/mtc/cluster.env (mode 600, not in git):
+#   MTC_CLUSTER_URL=http://<coordinator tailnet name>:8788
+#   MTC_CLUSTER_TOKEN=<the shared secret>
+#   MTC_ROLE=research
+#   MTC_WORKER_ARGS="--reserve-cores 4"       # optional: cores left for the model server on this PC
+# Change User to the account that owns the checkout.
+[Unit]
+Description=Matthiessen cluster worker
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+User=mtc
+WorkingDirectory=/opt/mtc/engine
+ExecStart=/bin/bash -c 'set -a; source /opt/mtc/cluster.env; set +a; exec .venv/bin/mtc cluster worker --nice 10 $${MTC_WORKER_ARGS:-}'
+# Restart if it crashes; a clean exit after the STOP file is also restarted, and then waits.
+Restart=always
+RestartSec=30
+# Low priority: nice 10, batch CPU scheduling, idle disk I/O. Backtests must not slow a model
+# server or a member working on the same machine.
+Nice=10
+CPUSchedulingPolicy=batch
+IOSchedulingClass=idle
+# `systemctl stop` sends SIGTERM to the worker only (not to its job processes), and waits up to
+# 10 minutes for running backtests to finish before killing what is left.
+KillMode=mixed
+KillSignal=SIGTERM
+TimeoutStopSec=600
+
+[Install]
+WantedBy=multi-user.target

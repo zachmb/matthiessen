@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import traceback
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, time
 from pathlib import Path
 from typing import Iterable
 
@@ -13,8 +13,10 @@ from .config import FirmConfig, StrategyConfig
 from .gateway import Gateway
 from .ledger import Ledger
 from .risk import KillSwitch, RiskEngine
-from .strategy import Context
+from .strategy import Context, Strategy
 from .types import Bar
+
+PRE_OPEN_TIME = time(9, 25)       # when pre_open hooks run, US/Eastern (naive)
 
 MODE_STAGES = {"backtest": ("backtest", "paper", "live"), "paper": ("paper", "live"), "live": ("live",)}
 
@@ -51,6 +53,7 @@ class Engine:
             self.ctx[name].params = cfg.params
             self.strats[name].on_start(self.ctx[name])
         self._day: date | None = None
+        self._pre_open_day: date | None = None               # day whose pre_open already ran
         self._xs_ts: datetime | None = None                 # timestamp being collected
         self._xs_bars: dict[str, dict[str, Bar]] = {}       # strategy -> symbol -> bar
         self.reconcile()
@@ -119,12 +122,36 @@ class Engine:
             if targets:
                 self.gateway.set_targets(self.active[name], dict(targets), ts)
 
+    def pre_open(self, ts: datetime) -> None:
+        """Run strategies' pre_open hooks. step() calls this on the first bar of each day, before
+        any fills, so their market orders fill at that day's open. A live loop calls it at 09:25.
+        Runs at most once per day."""
+        if self._pre_open_day == ts.date():
+            return
+        self._pre_open_day = ts.date()
+        for name, strat in self.strats.items():
+            if type(strat).pre_open is Strategy.pre_open or self.kill.killed(name):
+                continue
+            ctx = self.ctx[name]
+            ctx.now = ts
+            try:
+                targets = strat.pre_open(ts, ctx)
+            except Exception as e:
+                self.kill.kill(name, f"exception: {e!r}")
+                self.ledger.event(name, "error", traceback.format_exc(), ts)
+                self.alerts.send(f"ERROR {name} crashed and was stopped: {e!r}")
+                continue
+            if targets:
+                self.gateway.set_targets(self.active[name], dict(targets), ts)
+
     def step(self, bar: Bar) -> None:
         if self._xs_ts is not None and bar.ts != self._xs_ts:
             self.flush()                                         # orders go in before the next bar fills
         d = bar.ts.date()
         if self._day is not None and d != self._day:
             self.ledger.snapshot(self._day, self.active)        # close out yesterday's equity
+        if d != self._day:
+            self.pre_open(datetime.combine(d, PRE_OPEN_TIME))   # before today's first fill
         self._day = d
 
         # 1. orders sent on earlier bars fill now

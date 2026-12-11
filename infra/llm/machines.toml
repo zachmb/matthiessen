@@ -1,10 +1,10 @@
-# Inventory of the research minis and the models they serve. This file is the source of truth:
+# Inventory of the research machines (Macs and PCs) and the models they serve. This file is the source of truth:
 #   python3 infra/llm/gen_litellm.py        writes infra/llm/litellm.yaml (the router config)
 #   python3 infra/llm/healthcheck.py        checks every server listed here
 # Hostnames are Tailscale names. No keys or passwords belong in this file.
 
 [router]
-host = "research-1"          # the mini that runs LiteLLM; members use http://research-1:4000/v1
+host = "research-1"          # the machine that runs LiteLLM; members use http://research-1:4000/v1
 port = 4000
 timeout = 600                # seconds; big local models are slow
 retries = 2
@@ -12,36 +12,63 @@ retries = 2
 fallbacks = { big = ["default"], default = ["fast"], coder = ["default"] }
 
 # Model aliases: the names members ask for. Change the right-hand sides to swap models;
-# nothing else in the repo names a specific model.
-#   mlx / ollama : the model id for that server
-#   memory_gb    : memory the model needs loaded (4-bit weights + working room); the generator
-#                  refuses to place models on a mini that cannot hold them all at once
+# nothing else in the repo names a specific model. One id per backend that should serve it:
+#   mlx      : Hugging Face id of an MLX build (Macs)
+#   ollama   : Ollama tag (Macs, Linux, Windows)
+#   vllm     : Hugging Face id for vLLM (Linux + NVIDIA). A string, or a table when the build is
+#              quantized: { id = "...", quantization = "awq" }  (awq, gptq, ...; optional vram_gb)
+#   llamacpp : GGUF file name under LLM_GGUF_DIR on the node (llama-server; any OS)
+#   memory_gb: memory the model needs loaded (4-bit weights + working room). On a Mac this is
+#              unified memory; on a GPU node it is VRAM (set vram_gb here, or inside a backend's
+#              table, if the two differ). The generator refuses to place a model on a machine
+#              that cannot hold it whole: models are never split across machines.
+# The ids below are EXAMPLES. Before relying on one, check that it exists under that exact name,
+# that its license suits us, and that it really fits (load it and run healthcheck.py).
 [models.fast]
 mlx = "mlx-community/Qwen2.5-7B-Instruct-4bit"
 ollama = "qwen2.5:7b"
+vllm = { id = "Qwen/Qwen2.5-7B-Instruct-AWQ", quantization = "awq" }
+llamacpp = "qwen2.5-7b-instruct-q4_k_m.gguf"
 memory_gb = 7
 
 [models.default]
 mlx = "mlx-community/Qwen2.5-32B-Instruct-4bit"
 ollama = "qwen2.5:32b"
+vllm = { id = "Qwen/Qwen2.5-32B-Instruct-AWQ", quantization = "awq" }
+llamacpp = "qwen2.5-32b-instruct-q4_k_m.gguf"
 memory_gb = 24
 
 [models.coder]
 mlx = "mlx-community/Qwen2.5-Coder-32B-Instruct-4bit"
 ollama = "qwen2.5-coder:32b"
+vllm = { id = "Qwen/Qwen2.5-Coder-32B-Instruct-AWQ", quantization = "awq" }
+llamacpp = "qwen2.5-coder-32b-instruct-q4_k_m.gguf"
 memory_gb = 24
 
 [models.big]
 mlx = "mlx-community/Llama-3.3-70B-Instruct-4bit"
 ollama = "llama3.3:70b"
+llamacpp = "llama-3.3-70b-instruct-q4_k_m.gguf"      # no vllm id: add one only after testing a build
 memory_gb = 48
 
-# One block per mini.
-#   backend : "mlx" (mlx_lm.server, one process and port per model: 8080, 8081, ...)
-#             "ollama" (one process on 11434 serves every model it has pulled)
+# One block per machine. EXAMPLE INVENTORY: these hosts and GPU specs are placeholders. Replace
+# them with the real machines (Tailscale names, actual memory/VRAM) before generating the router
+# config, or the router will point at hosts that don't exist.
+#   os      : "macos" (default), "linux" (also for a Windows box serving from WSL2) or "windows"
+#   backend : "mlx"      Macs. mlx_lm.server, one process and port per model: 8080, 8081, ...
+#             "ollama"   any OS. One process on 11434 serves every model it has pulled.
+#             "vllm"     Linux + NVIDIA. One process and port per model (8080, 8081, ...); a model
+#                        too big for one GPU is spread over 2, 4 or 8 GPUs of the SAME machine.
+#             "llamacpp" any OS. llama-server with a GGUF file, one process and port per model.
+#             Default: mlx on macos, vllm on linux, ollama on windows.
 #   models  : aliases from above, in port order
-#   reserve_gb : memory kept free for macOS and members' own work (default 8)
-# The same alias on several minis is load-balanced by the router.
+#   memory_gb  : system memory. On a Mac this is what models must fit in.
+#   reserve_gb : (Macs, CPU-only PCs) memory kept free for the OS and members' own work (default 8)
+#   gpus, vram_gb : (PCs) number of NVIDIA GPUs and their VRAM added up, e.g. gpus = 2, vram_gb = 48.
+#                Mixed cards: gpus = [24, 16] (GB each). On a GPU node models must fit in VRAM.
+#   vram_reserve_gb : (PCs) VRAM kept free on each GPU (default 1; more if a desktop is drawn on it)
+# The same alias on several machines is load-balanced by the router. Each machine holds a whole
+# copy; `python3 infra/llm/gen_litellm.py --env HOST` prints the settings to start it.
 [[machines]]
 host = "research-1"
 memory_gb = 64
@@ -65,3 +92,32 @@ host = "research-4"
 memory_gb = 64
 backend = "ollama"
 models = ["default", "fast"]
+
+# PCs. These three are EXAMPLE entries showing the format: replace hosts, GPU counts and VRAM
+# with the real boxes (`mtc cluster status` shows what each worker detected).
+[[machines]]
+host = "pc-1"                # one 16 GB card: a 24 GB model is refused here, so it serves `fast`
+os = "linux"
+memory_gb = 64
+gpus = 1
+vram_gb = 16
+backend = "vllm"
+models = ["fast"]
+
+[[machines]]
+host = "pc-2"                # two 24 GB cards: `default` is spread over both (tensor-parallel 2)
+os = "linux"
+memory_gb = 128
+gpus = 2
+vram_gb = 48
+backend = "vllm"
+models = ["default"]
+
+[[machines]]
+host = "pc-3"                # a Windows box: Ollama (or llamacpp); research role only
+os = "windows"
+memory_gb = 32
+gpus = 1
+vram_gb = 16
+backend = "ollama"
+models = ["fast"]

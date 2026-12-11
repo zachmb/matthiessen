@@ -14,6 +14,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Iterator
 
+from zoneinfo import ZoneInfo
+
 from ..brokers.alpaca import parse_ts
 from ..data import write_symbol
 from ..http import request
@@ -32,10 +34,24 @@ def _headers(key=None, secret=None) -> dict:
     return {"APCA-API-KEY-ID": key, "APCA-API-SECRET-KEY": secret}
 
 
+ET = ZoneInfo("America/New_York")
+
+
 def _rfc3339(dt: datetime) -> str:
+    """Naive datetimes are engine time (US/Eastern), like every other timestamp in the engine."""
     if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
+        dt = dt.replace(tzinfo=ET)
     return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def engine_ts(start_utc: datetime, timeframe: str) -> datetime:
+    """Alpaca stamps a bar with its START time in UTC. The engine stamps bars, naive US/Eastern,
+    with the time they are COMPLETE, matching the research data: daily bars at 16:00 of their
+    date, intraday bars at their end (a 09:30 one-minute bar is stamped 09:31)."""
+    et = start_utc.replace(tzinfo=timezone.utc).astimezone(ET).replace(tzinfo=None)
+    if timeframe == "1Day":
+        return datetime.combine(et.date(), datetime.min.time()).replace(hour=16)
+    return et + STEP.get(timeframe, timedelta(0))
 
 
 def fetch_bars(symbols: list[str], timeframe: str, start: datetime, end: datetime | None = None, *,
@@ -51,7 +67,7 @@ def fetch_bars(symbols: list[str], timeframe: str, start: datetime, end: datetim
         resp = http("GET", DATA_URL, headers=headers, params=params) or {}
         for sym, rows in (resp.get("bars") or {}).items():
             for r in rows:
-                out.setdefault(sym, []).append(Bar(sym, parse_ts(r["t"]), float(r["o"]), float(r["h"]),
+                out.setdefault(sym, []).append(Bar(sym, engine_ts(parse_ts(r["t"]), timeframe), float(r["o"]), float(r["h"]),
                                                    float(r["l"]), float(r["c"]), float(r.get("v", 0))))
         token = resp.get("next_page_token")
         if not token:

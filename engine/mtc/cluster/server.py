@@ -1,6 +1,6 @@
 """The coordinator: the job queue behind a small HTTP API, for the tailnet only.
 
-  POST /lease      {worker, kinds, cores, mem_gb, ...}   -> {"job": {...}} or 204 (nothing to do)
+  POST /lease      {worker, kinds, cores, mem_gb, os, gpus, vram_gb, ...}   -> {"job": {...}} or 204 (nothing to do)
   POST /heartbeat  {worker, jobs: [id, ...], load}       -> {"alive": {id: bool}}  (extends leases)
   POST /result     {worker, job, result}                 -> {"status": ok|duplicate|cancelled}
   POST /fail       {worker, job, error, retry}           -> {"status": queued|failed|stale}
@@ -109,8 +109,12 @@ class Coordinator:
     @staticmethod
     def _info(b: dict) -> dict:
         keep = ("host", "cores", "perf_cores", "mem_gb", "load", "slots", "kinds", "role", "nice", "pid",
-                "busy", "stopping", "git")
-        return {k: b[k] for k in keep if k in b}
+                "busy", "stopping", "git", "os", "vram_gb")
+        info = {k: b[k] for k in keep if k in b}
+        if isinstance(b.get("gpus"), list):       # [{"name", "vram_gb"}] from nvidia-smi on PC workers
+            info["gpus"] = [{"name": str(g.get("name", "?"))[:60], "vram_gb": g.get("vram_gb")}
+                            for g in b["gpus"][:16] if isinstance(g, dict)]
+        return info
 
     def lease(self, b: dict):
         worker = _str(b, "worker")

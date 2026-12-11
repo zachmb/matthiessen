@@ -1,0 +1,21 @@
+# Keeps the LiteLLM router running on ONE research machine (port 4000), if that machine is a
+# Linux box (the Linux equivalent of com.matthiessen.llm-router.plist).
+# The master key is read from /opt/mtc/llm.env by run-router.sh; it is not in this file.
+#
+#   sudo cp infra/llm/systemd/mtc-llm-router.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now mtc-llm-router
+# After changing machines.toml: python3 infra/llm/gen_litellm.py, then
+#   sudo systemctl restart mtc-llm-router
+[Unit]
+Description=Matthiessen LLM router (LiteLLM)
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+User=mtc
+ExecStart=/bin/bash /opt/mtc/infra/llm/run-router.sh
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target

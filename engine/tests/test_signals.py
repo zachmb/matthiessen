@@ -65,9 +65,12 @@ class ParseTests(unittest.TestCase):
 
 
 class StoreTests(unittest.TestCase):
-    def test_timezones_normalised_to_naive_utc(self):
-        self.assertEqual(to_utc_naive("2026-03-02T15:00:00-05:00"), datetime(2026, 3, 2, 20))
-        self.assertEqual(to_utc_naive("2026-03-02T20:00:00Z"), datetime(2026, 3, 2, 20))
+    def test_timezones_normalised_to_engine_time(self):
+        # engine time is naive US/Eastern, the same clock as the bars
+        self.assertEqual(to_utc_naive("2026-03-02T15:00:00-05:00"), datetime(2026, 3, 2, 15))
+        self.assertEqual(to_utc_naive("2026-03-02T20:00:00Z"), datetime(2026, 3, 2, 15))
+        self.assertEqual(to_utc_naive("2026-07-02T20:00:00Z"), datetime(2026, 7, 2, 16))   # daylight time
+        self.assertEqual(to_utc_naive(datetime(2026, 3, 2, 9, 30)), datetime(2026, 3, 2, 9, 30))
 
     def test_add_items_is_idempotent(self):
         st = SignalStore()
@@ -135,10 +138,10 @@ class NewsTests(unittest.TestCase):
 
         items = fetch_news(["aapl", "msft"], "2026-03-01", "2026-03-03", http=http)
         self.assertEqual([i["id"] for i in items], ["alpaca:1", "alpaca:2"])
-        self.assertEqual(items[0]["ts"], datetime(2026, 3, 2, 15))
+        self.assertEqual(items[0]["ts"], datetime(2026, 3, 2, 10))           # 15:00Z = 10:00 ET
         self.assertEqual(items[0]["symbols"], ["AAPL"])
         self.assertEqual(calls[0]["symbols"], "AAPL,MSFT")
-        self.assertEqual(calls[0]["start"], "2026-03-01T00:00:00Z")
+        self.assertEqual(calls[0]["start"], "2026-03-01T05:00:00Z")          # midnight ET
         self.assertEqual((calls[0]["sort"], calls[0]["limit"], calls[0]["include_content"]), ("asc", 50, "false"))
         self.assertEqual(calls[1]["page_token"], "p2")
 

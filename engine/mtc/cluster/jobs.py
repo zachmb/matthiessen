@@ -36,7 +36,8 @@ class Ctx:
 
 def data_roots() -> list[str]:
     env = os.environ.get("MTC_CLUSTER_DATA_ROOTS")
-    return [r for r in env.split(":") if r] if env else list(DEFAULT_DATA_ROOTS)
+    # os.pathsep: ":" on macOS/Linux, ";" on Windows (where ":" is part of C:\...)
+    return [r for r in env.split(os.pathsep) if r] if env else list(DEFAULT_DATA_ROOTS)
 
 
 def safe_path(ctx: Ctx, path: str) -> Path:

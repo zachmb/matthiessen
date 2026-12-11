@@ -79,6 +79,13 @@ class Strategy:
         """Return {symbol: target_position}. Return None (or omit a symbol) to leave it unchanged."""
         raise NotImplementedError
 
+    def pre_open(self, ts, ctx: Context) -> Mapping[str, float] | None:
+        """Optional: called once per trading day at `ts` = 09:25 ET, before that day's bars, with
+        every signal available by then. Orders placed here fill at that day's open (market-on-open),
+        so news released after yesterday's close can be traded at today's open instead of tomorrow's.
+        History still ends at yesterday's close."""
+        return None
+
     def on_bars(self, ts, bars: Mapping[str, Bar], ctx: Context) -> Mapping[str, float] | None:
         """Cross-sectional hook: `bars` maps symbol -> bar for every symbol that traded at `ts`.
         Called after all of them are recorded, so ctx.history works for every symbol."""

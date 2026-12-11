@@ -1,0 +1,26 @@
+# Keeps one llama.cpp model server (llama-server, GGUF) running on a Linux PC. One instance per
+# model: the part after @ picks the env file.
+#
+#   python3 infra/llm/gen_litellm.py --env <this host>     # prints what goes in each env file
+#   put the block for `fast` in /opt/mtc/llm-fast.env (owned by mtc)
+#   sudo cp infra/llm/systemd/mtc-llm-llamacpp@.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now mtc-llm-llamacpp@fast
+#   journalctl -u mtc-llm-llamacpp@fast -f
+#
+# llama-server must be on the PATH below, and the GGUF file in /opt/mtc/models (LLM_GGUF_DIR).
+[Unit]
+Description=Matthiessen local model server (llama.cpp, %i)
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+User=mtc
+Environment=LLM_ENV_FILE=/opt/mtc/llm-%i.env
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+ExecStart=/bin/bash /opt/mtc/infra/llm/serve-llamacpp.sh
+Restart=always
+RestartSec=30
+TimeoutStopSec=60
+
+[Install]
+WantedBy=multi-user.target

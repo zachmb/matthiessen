@@ -1,4 +1,4 @@
-"""mtc cluster ...: run research jobs across the research Mac minis (see docs/CLUSTER.md).
+"""mtc cluster ...: run research jobs across the research machines, Macs and PCs (see docs/CLUSTER.md).
 
   mtc cluster serve [--host 127.0.0.1] [--port 8788] [--db state/cluster.db]     the coordinator
   mtc cluster worker --coordinator URL [--slots N] [--kinds ...] [--nice 10]      on every research mini
@@ -49,6 +49,8 @@ def register(sub, root: Path) -> None:
     s.add_argument("--kinds", help="comma list of job kinds to accept (default: all)")
     s.add_argument("--nice", type=int, default=10, help="priority drop for the jobs (0 = normal)")
     s.add_argument("--max-cores", type=int, help="never run more than this many jobs at once")
+    s.add_argument("--reserve-cores", type=int,
+                   help="cores to leave for a model server on this machine (default: 2 per NVIDIA GPU, else 0)")
     s.add_argument("--allow-prod", action="store_true", help="run even with MTC_ROLE=prod (needs --max-cores)")
     s.add_argument("--reserve-mem-gb", type=float, default=0.0, help="memory used by the model server on this mini")
     s.add_argument("--mem-per-slot-gb", type=float, default=2.0, help="memory to allow per job")
@@ -148,7 +150,9 @@ def cmd_serve(a, root: Path) -> None:
 
     def on_term(signum, frame):
         raise KeyboardInterrupt
-    signal.signal(signal.SIGTERM, on_term)
+    for name in ("SIGTERM", "SIGBREAK"):                  # SIGBREAK only exists on Windows
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), on_term)
     print(f"coordinator on {co.url}  queue {co.queue.path}  (Ctrl-C to stop; the queue is kept)", flush=True)
     try:
         co.serve_forever()
@@ -168,7 +172,7 @@ def cmd_worker(a, root: Path) -> None:
                      kinds=[k for k in a.kinds.split(",") if k] if a.kinds else None, max_cores=a.max_cores,
                      nice=a.nice, allow_prod=a.allow_prod, stop_file=a.stop_file, poll=a.poll,
                      executor="thread" if a.threads else "process", reserve_mem_gb=a.reserve_mem_gb,
-                     mem_per_slot_gb=a.mem_per_slot_gb)
+                     mem_per_slot_gb=a.mem_per_slot_gb, reserve_cores=a.reserve_cores)
     except (W.ProdRefused, ValueError) as e:
         _fail(e)
     W.setup_logging(a.log or Path(a.state) / "cluster" / "worker.log", a.verbose)
@@ -186,7 +190,8 @@ def format_status(st: dict) -> str:
     ws = st.get("workers") or []
     lines.append(f"workers ({len(ws)} heard from in the last 2 minutes)")
     if ws:
-        lines.append(f"  {'name':<16} {'role':<8} {'cores':>5} {'mem GB':>6} {'load':>5} {'jobs':>7}  {'seen':>5}  notes")
+        lines.append(f"  {'name':<16} {'role':<8} {'os':<7} {'cores':>5} {'mem GB':>6} {'vram GB':>7} {'load':>5} "
+                     f"{'jobs':>7}  {'seen':>5}  notes")
     for w in ws:
         notes = []
         if w.get("stopping"):
@@ -196,15 +201,24 @@ def format_status(st: dict) -> str:
         cores = w.get("cores") or 0
         if w.get("load") is not None and cores and w["load"] > cores * 1.5:
             notes.append("overloaded")
+        gpus = w.get("gpus") or []
+        if gpus:                                          # "2x RTX 5080" (names as nvidia-smi reports them)
+            names = [str(g.get("name") or "?").replace("NVIDIA ", "").replace("GeForce ", "") for g in gpus]
+            notes.insert(0, ", ".join(f"{names.count(n)}x {n}" if names.count(n) > 1 else n
+                                      for n in dict.fromkeys(names)))
         mem = "?" if w.get("mem_gb") is None else f"{w['mem_gb']:.0f}"
-        load = "?" if w.get("load") is None else f"{w['load']:.1f}"
-        lines.append(f"  {w['name'][:16]:<16} {str(w.get('role', '?')):<8} {cores or '?':>5} {mem:>6} "
-                     f"{load:>5} {str(w.get('running', 0)) + '/' + str(w.get('slots', '?')):>7}  "
+        vram = "-" if not w.get("vram_gb") else f"{w['vram_gb']:.0f}"
+        load = "-" if w.get("load") is None else f"{w['load']:.1f}"
+        lines.append(f"  {w['name'][:16]:<16} {str(w.get('role', '?')):<8} {str(w.get('os') or '?'):<7} {cores or '?':>5} "
+                     f"{mem:>6} {vram:>7} {load:>5} {str(w.get('running', 0)) + '/' + str(w.get('slots', '?')):>7}  "
                      f"{_ago(w.get('age', 0)):>5}  {'; '.join(notes)}")
     total_slots = sum(w.get("slots") or 0 for w in ws)
     total_mem = sum(w.get("mem_gb") or 0 for w in ws)
+    total_vram = sum(w.get("vram_gb") or 0 for w in ws)
     if ws:
-        lines.append(f"  total: {total_slots} slots, {sum(w.get('cores') or 0 for w in ws)} cores, {total_mem:.0f} GB")
+        lines.append(f"  total: {total_slots} slots, {sum(w.get('cores') or 0 for w in ws)} cores, {total_mem:.0f} GB memory"
+                     + (f", {total_vram:.0f} GB VRAM on {sum(len(w.get('gpus') or []) for w in ws)} NVIDIA GPUs"
+                        if total_vram else ""))
     q = st.get("queue") or {}
     lines.append("queue")
     if not q:
@@ -413,6 +427,8 @@ def cmd_sync(a, root: Path) -> None:
         code = S.sync(a.source, a.to, dry_run=a.dry_run, delete=not a.keep_extra)
     except (ValueError, OSError) as e:
         _fail(e)
+    if code == S.NO_RSYNC:
+        sys.exit("nothing copied: rsync is not installed (see the note above)")
     if code:
         sys.exit(f"rsync exited with {code}")
     print("dry run: nothing copied" if a.dry_run else f"synced into {a.to}; code is synced with git pull")
@@ -422,8 +438,10 @@ def cmd_bench(a, root: Path) -> None:
     from ..cluster.jobs import bench
     from ..cluster.worker import detect
     hw = detect()
-    print(f"machine: {hw['cores']} cores" + (f" ({hw['perf_cores']} performance)" if hw["perf_cores"] else "")
-          + (f", {hw['mem_gb']:.0f} GB" if hw["mem_gb"] else ""))
+    print(f"machine ({hw['os']}): {hw['cores']} cores" + (f" ({hw['perf_cores']} performance)" if hw["perf_cores"] else "")
+          + (f", {hw['mem_gb']:.0f} GB" if hw["mem_gb"] else "")
+          + (f", {len(hw['gpus'])} NVIDIA GPU(s) with {hw['vram_gb']:.0f} GB VRAM (not used by backtests)"
+             if hw["gpus"] else ""))
     r = bench(a.trials, a.days, a.procs)
     print(f"workload: sweep backtests, 2 symbols x {r['days']} daily bars each, through the real engine")
     print(f"one core:   {r['serial_s_per_trial'] * 1000:.0f} ms per trial = {r['per_core_per_min']:.0f} trials/minute per core")

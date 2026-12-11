@@ -23,7 +23,7 @@ PORT="${LLM_PORT:-8080}"
 HOST="${LLM_HOST:-0.0.0.0}"
 VENV="${LLM_VENV:-/opt/mtc/llm-venv}"
 
-if [ "$(uname -m)" != "arm64" ]; then echo "mlx needs Apple silicon" >&2; exit 1; fi
+if [ "$(uname -m)" != "arm64" ]; then echo "mlx needs Apple silicon; on a PC use serve-vllm.sh, serve-llamacpp.sh or serve-ollama.sh" >&2; exit 1; fi
 if [ ! -x "$VENV/bin/mlx_lm.server" ]; then
   python3 -m venv "$VENV"
   "$VENV/bin/pip" install --upgrade pip mlx-lm

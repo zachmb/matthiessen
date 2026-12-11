@@ -1,6 +1,7 @@
 #!/bin/bash
-# Serve models on this mini with Ollama (OpenAI-compatible at /v1). Simpler than MLX when one
-# mini should hold several models and swap between them; usually a little slower per token.
+# Serve models on this machine (Mac or PC) with Ollama (OpenAI-compatible at /v1). Simpler than
+# MLX or vLLM when one machine should hold several models and swap between them; usually a
+# little slower per token.
 #
 #   infra/llm/serve-ollama.sh                           # models from the environment / defaults
 #   LLM_OLLAMA_MODELS="qwen2.5:32b qwen2.5:7b" infra/llm/serve-ollama.sh
@@ -16,6 +17,11 @@
 #                      mini's memory, see docs/LOCAL-AI.md)
 #
 # Install Ollama first: https://ollama.com/download (or `brew install ollama`).
+# Runs the same on macOS, Linux and WSL2 (NVIDIA GPUs are used when the driver is installed).
+# The Linux installer also sets up its own ollama.service on port 11434: disable it
+# (`sudo systemctl disable --now ollama`) and use infra/llm/systemd/mtc-llm-ollama.service, so
+# the settings below apply. On Windows, run the Ollama app and set OLLAMA_HOST=0.0.0.0:11434
+# (and the other OLLAMA_* variables below) as system environment variables; see docs/LOCAL-AI.md.
 # Endpoint: http://<this-mini>:$LLM_PORT/v1  (chat/completions, models)
 set -euo pipefail
 ENV_FILE="${LLM_ENV_FILE:-/opt/mtc/llm.env}"

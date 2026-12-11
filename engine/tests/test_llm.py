@@ -268,6 +268,88 @@ class InfraTest(unittest.TestCase):
             self.inventory.servers(self.inv([{"host": "a", "memory_gb": 64, "models": ["fast"]},
                                              {"host": "a", "memory_gb": 64, "models": ["fast"]}]))
 
+    # ---- PCs: NVIDIA GPU nodes next to the Macs -------------------------------------------------
+    def mixed(self, machines, fallbacks=None):
+        inv = self.inv(machines, fallbacks)
+        inv["models"]["default"].update(vllm={"id": "org/Big-AWQ", "quantization": "awq"}, llamacpp="big-q4.gguf")
+        inv["models"]["fast"].update(vllm="org/Small-AWQ", llamacpp={"file": "small-q4.gguf", "vram_gb": 6})
+        return inv
+
+    def test_mixed_mac_and_pc_inventory(self):
+        inv = self.mixed([
+            {"host": "mac", "memory_gb": 64, "models": ["default", "fast"]},                       # mlx by default
+            {"host": "pc-a", "os": "linux", "memory_gb": 64, "gpus": 1, "vram_gb": 16, "models": ["fast"]},   # vllm by default
+            {"host": "pc-b", "os": "linux", "memory_gb": 128, "gpus": 2, "vram_gb": 48, "backend": "vllm",
+             "models": ["default", "fast"]},
+            {"host": "pc-c", "os": "windows", "memory_gb": 32, "gpus": 1, "vram_gb": 16, "models": ["fast"]},  # ollama
+            {"host": "pc-d", "os": "wsl2", "memory_gb": 64, "gpus": [24, 16], "backend": "llamacpp",
+             "models": ["default", "fast"]}])
+        by = {(x["host"], x["alias"]): x for x in self.inventory.servers(inv)}
+        self.assertEqual((by["mac", "default"]["backend"], by["mac", "fast"]["port"]), ("mlx", 8081))
+        self.assertNotIn("gpu_ids", by["mac", "default"])                  # unified memory: no GPU placement
+        a = by["pc-a", "fast"]
+        self.assertEqual((a["backend"], a["model"], a["gpu_ids"], a["tensor_parallel"]), ("vllm", "org/Small-AWQ", [0], 1))
+        self.assertEqual(a["gpu_memory_utilization"], 0.44)                 # 7 of 16 GB
+        # 24 GB does not fit one 24 GB card after the 1 GB reserve: both GPUs of the SAME machine.
+        b = by["pc-b", "default"]
+        self.assertEqual((b["gpu_ids"], b["tensor_parallel"], b["gpu_memory_utilization"], b["quantization"]),
+                         ([0, 1], 2, 0.5, "awq"))
+        self.assertEqual((by["pc-b", "fast"]["tensor_parallel"], by["pc-b", "fast"]["port"]), (1, 8081))
+        self.assertLessEqual(b["gpu_memory_utilization"] + by["pc-b", "fast"]["gpu_memory_utilization"], 0.98)
+        self.assertEqual((by["pc-c", "fast"]["backend"], by["pc-c", "fast"]["port"], by["pc-c", "fast"]["os"]),
+                         ("ollama", 11434, "windows"))
+        d = by["pc-d", "default"]
+        self.assertEqual((d["os"], d["model"], d["gpu_ids"]), ("linux", "big-q4.gguf", [0, 1]))   # 24 > 23: spills over
+        self.assertEqual((by["pc-d", "fast"]["vram_gb"], by["pc-d", "fast"]["port"]), (6.0, 8081))
+        text = self.gen.render(inv)
+        self.assertEqual(text.count("- model_name: fast"), 5)
+        self.assertEqual(text.count("- model_name: default"), 3)
+        self.assertIn("vllm on pc-b, GPU 0,1 (tensor-parallel 2)", text)
+        self.assertIn("api_base: http://pc-c:11434/v1", text)
+        env = self.inventory.launch_env(b)
+        self.assertEqual((env["LLM_MODEL"], env["LLM_GPUS"], env["LLM_TENSOR_PARALLEL"], env["LLM_GPU_MEMORY_UTILIZATION"],
+                          env["LLM_QUANTIZATION"]), ("org/Big-AWQ", "0,1", "2", "0.50", "awq"))
+        self.assertIn("LLM_GPUS=0,1", self.gen.render_env(inv, "pc-b"))
+        self.assertIn('LLM_OLLAMA_MODELS="small:7b"', self.gen.render_env(inv, "pc-c"))
+        with self.assertRaises(ValueError):
+            self.gen.render_env(inv, "nobody")
+
+    def test_placement_that_does_not_fit_is_refused(self):
+        def bad(machine, word):
+            with self.assertRaises(ValueError) as cm:
+                self.gen.render(self.mixed([{"host": "mac", "memory_gb": 64, "models": ["fast"]}, machine]))
+            self.assertIn(word, str(cm.exception))
+        pc = {"host": "pc", "os": "linux", "memory_gb": 256, "backend": "vllm"}
+        # VRAM decides on a GPU node, however much system memory it has.
+        bad({**pc, "gpus": 1, "vram_gb": 16, "models": ["default"]}, "VRAM")
+        bad({**pc, "gpus": 1, "vram_gb": 16, "backend": "llamacpp", "models": ["default"]}, "never split across machines")
+        bad({**pc, "gpus": 1, "vram_gb": 16, "backend": "ollama", "models": ["default"]}, "VRAM")
+        bad({**pc, "gpus": 3, "vram_gb": 48, "models": ["default", "default"]}, "VRAM")       # second copy has no room
+        bad({**pc, "gpus": 2, "vram_gb": 48, "models": ["default", "default", "fast"]}, "VRAM")
+        # ... and unified memory on a Mac, as before.
+        bad({"host": "mac2", "memory_gb": 24, "models": ["default"]}, "24 GB minus 8 GB reserve")
+        # Three 16 GB cards: vLLM splits evenly over 2, 4 or 8 GPUs, so 24 GB goes on two of them.
+        ok = self.inventory.servers(self.mixed([{**pc, "gpus": 3, "vram_gb": 48, "models": ["default"]}]))
+        self.assertEqual((ok[0]["tensor_parallel"], len(ok[0]["gpu_ids"])), (2, 2))
+        # Wrong backend for the OS, or hardware that makes no sense.
+        bad({"host": "w", "os": "windows", "gpus": 1, "vram_gb": 24, "backend": "vllm", "models": ["fast"]}, "WSL2")
+        bad({"host": "l", "os": "linux", "gpus": 1, "vram_gb": 24, "backend": "mlx", "models": ["fast"]}, "does not run")
+        bad({"host": "l", "os": "linux", "memory_gb": 64, "backend": "vllm", "models": ["fast"]}, "needs NVIDIA")
+        bad({"host": "l", "os": "linux", "gpus": 2, "models": ["fast"]}, "needs vram_gb")
+        bad({"host": "l", "os": "linux", "gpus": [24, 24], "vram_gb": 40, "models": ["fast"]}, "adds up")
+        bad({"host": "m", "os": "macos", "memory_gb": 64, "gpus": 1, "vram_gb": 16, "models": ["fast"]}, "unified")
+        bad({"host": "l", "os": "beos", "models": ["fast"]}, "os must be")
+        # A CPU-only PC is checked against system memory, like a Mac.
+        bad({"host": "l", "os": "linux", "memory_gb": 16, "backend": "llamacpp", "models": ["default"]}, "reserve")
+        cpu = self.inventory.servers(self.mixed([{"host": "l", "os": "linux", "memory_gb": 64, "backend": "llamacpp",
+                                                  "models": ["default"]}]))
+        self.assertNotIn("gpu_ids", cpu[0])
+
+    def test_healthcheck_labels_show_gpu_placement(self):
+        inv = self.mixed([{"host": "pc", "os": "linux", "gpus": 2, "vram_gb": 48, "models": ["default"]}])
+        s = self.inventory.servers(inv)[0]
+        self.assertEqual(self.health.label_for(s), "default @ pc:8080 (vllm, GPU 0,1)")
+
     def test_healthcheck(self):
         ticks = iter([10.0, 14.0])
         seen = []

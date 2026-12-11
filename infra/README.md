@@ -33,6 +33,10 @@ pip install mlx-lm
 mlx_lm.server --model mlx-community/Qwen2.5-32B-Instruct-4bit --host 0.0.0.0 --port 8080
 ```
 
+PCs with NVIDIA GPUs serve models with vLLM, llama.cpp or Ollama instead (`serve-vllm.sh`,
+`serve-llamacpp.sh`, systemd units in `infra/llm/systemd/`), and run the cluster worker from
+`infra/systemd/mtc-worker.service`. Windows PCs are research machines only.
+
 Pick models to fit each machine's memory (see https://matthtc.com/compute.html for the math).
 LiteLLM on one machine puts them behind a single OpenAI-compatible endpoint. List the machines
 in `infra/llm/machines.toml`, generate the router config with `infra/llm/gen_litellm.py`, and

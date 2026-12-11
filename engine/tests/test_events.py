@@ -403,12 +403,19 @@ class PEADEngineTest(unittest.TestCase):
         self.assertTrue(any(side == "sell" for _, side, *_ in trips))       # shorts too
         for _, _, _, _, dollars in trips:
             self.assertAlmostEqual(dollars, 2000, delta=60)                 # round(2000 / price) shares
-        # no lookahead: a 16:36 signal on day k is seen at the close of k+1 and filled at the open of k+2
+        # no lookahead: a 16:36 signal on day k is seen pre-open on k+1 and filled at the open of k+1
         days = {(e.symbol, e.meta["day_index"]) for e in events}
-        self.assertTrue(all((sym, open_ - 2) in days for sym, _, open_, _, _ in trips))
+        self.assertTrue(all((sym, open_ - 1) in days for sym, _, open_, _, _ in trips))
         # 19 of the 20 drift days are captured on ~$2000 a trade
         pnl = led.strategy_pnl("pead")
         self.assertGreater(pnl, 0.5 * len(trips) * 2000 * DRIFT)
+
+    def test_enter_at_close_waits_a_session(self):
+        led, bars, events = self.run_pead(enter_at_open=False)
+        _, trips = self.trips(led, bars)
+        days = {(e.symbol, e.meta["day_index"]) for e in events}
+        self.assertGreater(len(trips), 20)
+        self.assertTrue(all((sym, open_ - 2) in days for sym, _, open_, _, _ in trips))
 
     def test_long_only(self):
         led, bars, _ = self.run_pead(short_q=None)

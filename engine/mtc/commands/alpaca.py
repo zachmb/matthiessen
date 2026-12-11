@@ -37,6 +37,12 @@ def _utcnow() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
+def _etnow() -> datetime:
+    """Engine time: naive US/Eastern."""
+    from zoneinfo import ZoneInfo
+    return datetime.now(ZoneInfo("America/New_York")).replace(tzinfo=None)
+
+
 def cmd_run(a, root):
     from .. import config as config_mod
     from ..alerts import Alerter
@@ -63,7 +69,7 @@ def cmd_run(a, root):
     # Warm up history from recorded files without trading.
     last = ledger.get_meta("last_ts")
     last = datetime.fromisoformat(last) if last else None
-    since = last or (_utcnow() - timedelta(minutes=5))
+    since = last or (_etnow() - timedelta(minutes=5))         # engine time (US/Eastern)
     data_dir = Path(a.data or root / "data" / "bars")
     if data_dir.exists():
         try:
@@ -79,6 +85,14 @@ def cmd_run(a, root):
                 c = broker.clock_info()
                 if not c.get("is_open"):
                     wait = (parse_ts(c["next_open"]) - _utcnow()).total_seconds()
+                    if wait <= 6 * 60:
+                        # 09:25ish: strategies trade overnight news; market orders queue for the open
+                        eng.pre_open(_etnow())
+                        time.sleep(max(1.0, wait))
+                        continue
+                    if wait > 6 * 60 + 60:
+                        time.sleep(min(wait - 6 * 60, 6 * 3600))    # wake up for the pre-open
+                        continue
                     print(f"market closed; sleeping {wait / 3600:.1f}h until {c['next_open']}")
                     time.sleep(max(60.0, min(wait, 6 * 3600)))
                     continue

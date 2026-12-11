@@ -1,0 +1,24 @@
+# Keeps Ollama running on a Linux PC with the firm's settings (models from /opt/mtc/llm.env).
+# The Ollama installer creates its own ollama.service on the same port: turn that one off first.
+#
+#   sudo systemctl disable --now ollama
+#   python3 infra/llm/gen_litellm.py --env <this host>     # prints what goes in /opt/mtc/llm.env
+#   sudo cp infra/llm/systemd/mtc-llm-ollama.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now mtc-llm-ollama
+#   journalctl -u mtc-llm-ollama -f
+[Unit]
+Description=Matthiessen local model server (Ollama)
+After=network-online.target tailscaled.service
+Wants=network-online.target
+Conflicts=ollama.service
+
+[Service]
+User=mtc
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+ExecStart=/bin/bash /opt/mtc/infra/llm/serve-ollama.sh
+Restart=always
+RestartSec=30
+TimeoutStopSec=60
+
+[Install]
+WantedBy=multi-user.target

@@ -5,11 +5,18 @@ carries a data_version: a hash of the git commit of the checkout plus a manifest
 sha256) of the data directories the job reads. A worker computes the same hash from its own
 disk before running the job and refuses it if they differ. `mtc cluster sync` copies the data
 directory from another mini with rsync over (Tailscale) SSH; code is synced with git pull.
+
+Windows has no rsync by default. Run `mtc cluster sync` inside WSL2 (recommended: the checkout
+and data live in the Linux filesystem and everything here works unchanged), or install an
+rsync (MSYS2, cwRsync). Without one, sync() prints what to do and returns NO_RSYNC instead of
+raising. On Windows, also keep git from rewriting line endings (git config core.autocrlf
+false): the files under config/ are hashed byte for byte.
 """
 from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shlex
 import subprocess
 import sys
@@ -20,6 +27,15 @@ from pathlib import Path
 _SHA_CACHE: dict[tuple[str, int, int], str] = {}       # (path, size, mtime_ns) -> sha256
 _VERSION_CACHE: dict[tuple, tuple[float, str]] = {}
 _LOCK = threading.Lock()
+
+NO_RSYNC = 127                                         # sync()'s return code when there is no rsync
+NO_RSYNC_HELP = """rsync was not found on this machine, so nothing was copied.
+  Linux/WSL2: sudo apt install rsync (or your distribution's equivalent).
+  Windows:    run the worker and `mtc cluster sync` inside WSL2 (recommended), or install an
+              rsync for Windows (MSYS2: pacman -S rsync; or cwRsync) and put it on PATH.
+  Fallback without rsync: scp -r HOST:PATH <parent of the local data directory>
+              It deletes nothing and also copies what rsync would skip (hidden caches, *.db):
+              remove those, then compare `mtc cluster sync --show` on both machines."""
 
 
 def git_head(root: str | Path) -> str:
@@ -123,7 +139,25 @@ def describe(root: str | Path, data_paths: list[str]) -> dict:
     return out
 
 
-def rsync_command(source: str, dest: str | Path, dry_run: bool = False, delete: bool = True) -> list[str]:
+def _rsync_local(dest: str | Path, windows: bool | None = None) -> str:
+    """The local directory as rsync wants it. rsync reads "C:\\data" as host C, path \\data, so
+    on Windows the path is given relative to the current directory with forward slashes."""
+    if not (os.name == "nt" if windows is None else windows):
+        return str(dest).rstrip("/")
+    import ntpath
+    try:
+        rel = ntpath.relpath(str(dest)) if windows is None else str(dest)
+    except ValueError:                                 # another drive than the current directory
+        rel = str(dest)
+    rel = rel.replace("\\", "/").rstrip("/")
+    if ":" in rel:
+        raise ValueError(f"rsync cannot take the Windows path {str(dest)!r} (it reads the drive letter as a "
+                         "host name): cd to that drive and pass --to as a relative path, or use WSL2")
+    return rel or "."
+
+
+def rsync_command(source: str, dest: str | Path, dry_run: bool = False, delete: bool = True,
+                  windows: bool | None = None) -> list[str]:
     """rsync argv to make `dest` a copy of HOST:PATH. -a keeps modification times, --delete drops
     files that no longer exist at the source, caches (dotfiles) and ledgers are never copied."""
     if ":" not in source or source.startswith("-"):
@@ -134,15 +168,20 @@ def rsync_command(source: str, dest: str | Path, dry_run: bool = False, delete: 
         cmd.append("--delete")
     if dry_run:
         cmd.append("--dry-run")
-    return cmd + [source.rstrip("/") + "/", str(dest).rstrip("/") + "/"]
+    return cmd + [source.rstrip("/") + "/", _rsync_local(dest, windows) + "/"]
 
 
 def sync(source: str, dest: str | Path, dry_run: bool = False, delete: bool = True, run=subprocess.run,
          out=print) -> int:
-    """Print the rsync command, then run it. Returns rsync's exit code."""
+    """Print the rsync command, then run it. Returns rsync's exit code, or NO_RSYNC (after
+    printing what to do instead) when rsync is not installed, as on a stock Windows box."""
     cmd = rsync_command(source, dest, dry_run, delete)
     out("$ " + " ".join(shlex.quote(c) for c in cmd))
     sys.stdout.flush()
     if not dry_run:
         Path(dest).mkdir(parents=True, exist_ok=True)
-    return run(cmd).returncode
+    try:
+        return run(cmd).returncode
+    except FileNotFoundError:
+        out(NO_RSYNC_HELP)
+        return NO_RSYNC

@@ -104,3 +104,12 @@ account. Check these on the paper account first:
 Implement `mtc.brokers.base.Broker` (`submit`, `on_bar` returning fills, `cancel`,
 `drain_cancels`, `positions`), set `live = True` for real money and `reconciles = True`, and
 follow the same checklist.
+
+## Time
+
+Everything the engine sees is naive US/Eastern ("engine time"): bars, signals, fills and the
+ledger. Daily bars are stamped 16:00 of their date and intraday bars at the minute they finish,
+so a bar's timestamp is when its data could first be used. The Alpaca adapter converts Alpaca's
+UTC times on the way in (`feeds/alpaca.engine_ts`, `brokers/alpaca.to_engine_time`), and the
+live loop runs strategies' `pre_open` hooks about five minutes before the open, so news that
+came out overnight is traded at the opening auction.

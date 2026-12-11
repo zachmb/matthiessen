@@ -28,8 +28,8 @@ RESEARCH = [
    ['Mean&ndash;variance (Markowitz)', 'Shrinkage (Ledoit&ndash;Wolf)', 'Risk parity', 'Diversification limit', 'The fundamental law (Grinold)']),
  ]),
  ('Computing', 'The numerical and hardware side.', [
-  ('compute', 'Compute: Mac minis &amp; Local AI', 'Bluff Trail bridge (east)', 'Back-of-the-envelope math for running language models on Apple Mac minis: speed limits, memory, quantization, and when local beats hosted.',
-   ['Decode speed and memory bandwidth', 'Prefill and compute', 'KV cache', 'Quantization error', 'Splitting a model across machines', 'Local vs. hosted']),
+  ('compute', 'Compute: Macs, PCs &amp; Local AI', 'Bluff Trail bridge (east)', 'Back-of-the-envelope math for running language models on our cluster of Macs and PCs: per-node speed limits, memory, quantization, pooling replicas, and when local beats hosted.',
+   ['Per-node decode speed', 'Prefill by node', 'KV cache and node eligibility', 'Quantization and fit', 'Pooling: replicas, not splitting', 'Local vs. hosted']),
   ('fluid-dynamics', 'Fluid Dynamics', 'Lake Falls', 'Simulating incompressible flow in real time: the Navier&ndash;Stokes equations and the stable-fluids method used in graphics.',
    ['2D incompressible Navier&ndash;Stokes', 'Stable fluids (semi-Lagrangian step)', 'Vorticity confinement', 'Parameters']),
  ]),

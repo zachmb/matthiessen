@@ -127,7 +127,7 @@ PAGES['about.html'] = ('Who We Are', '''
 
 <p>We write the models, the code and the risk checks ourselves. An idea has to work on data it hasn't seen before it trades, and every live strategy gets a hard limit on how much it can lose, set before the first trade.</p>
 
-<p>Everything runs on our own hardware: a cluster of Mac minis with 512GB of unified memory running local AI models. Our data and models never leave it. The math behind that setup is on the <a href="compute.html">Compute</a> page, and the rest of our notes are on <a href="research.html">Research</a>.</p>
+<p>Everything runs on our own hardware: a cluster of Macs and PCs with almost 600GB of usable VRAM running local AI models. Our data and models never leave it. The math behind that setup is on the <a href="compute.html">Compute</a> page, and the rest of our notes are on <a href="research.html">Research</a>.</p>
 
 <p><b>What we care about</b></p>
 <ul>

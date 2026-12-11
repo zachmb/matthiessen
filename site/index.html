@@ -120,8 +120,8 @@ document.addEventListener('DOMContentLoaded', function () { mtcMath(document.bod
 <!--mtc:nav-->
 <table class="pitch" width="680" border="1" cellpadding="12" cellspacing="0" bgcolor="#ffffff"><tr><td align="left">
 <p>We're a quant trading firm at UIUC that trades real money.</p>
-<p>We made $6k in 2 days in December 2026.</p>
-<p>We have our own capital in live markets, and a cluster of Mac minis with 512GB of memory running local AI models. If you build a strategy and it holds up on paper, you trade it live with our money and you get a share of what it makes.</p>
+<p>We made $20k this month.</p>
+<p>We have our own capital in live markets, and a cluster of Macs and PCs with almost 600GB of usable VRAM running local AI models. If you build a strategy and it holds up on paper, you trade it live with our money and you get a share of what it makes.</p>
 <p>We take new people every semester. Show us something you've built or solve the <a href="puzzles.html">puzzle</a>, then email <a href="mailto:zmb3@illinois.edu">zmb3@illinois.edu</a>. More on <a href="careers.html">how it works</a>.</p>
 </td></tr></table>
 <br>
@@ -143,7 +143,7 @@ document.addEventListener('DOMContentLoaded', function () { mtcMath(document.bod
 <li><a href="statistics.html">Statistics &amp; Overfitting</a></li>
 <li><a href="options.html">Options Pricing</a></li>
 <li><a href="probability.html">Probability</a></li>
-<li><a href="compute.html">Compute: Mac minis &amp; Local AI</a></li>
+<li><a href="compute.html">Compute: Macs, PCs &amp; Local AI</a></li>
 </ul></noscript>
 </td></tr></table>
 <p class="small">Map of Matthiessen State Park. <span class="desk">Click a pin to zoom in and read the page there.</span><span class="mob">Tap a pin to zoom in and read the page there.</span><br>Map data &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a></p>
@@ -184,7 +184,7 @@ document.addEventListener('DOMContentLoaded', function () { mtcMath(document.bod
 </center>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
-var PINS = [{"href": "fluid-dynamics.html", "title": "Fluid Dynamics", "place": "Lake Falls", "lat": 41.2991, "lon": -89.02506, "dir": "right"}, {"href": "portfolio.html", "title": "Portfolio Construction", "place": "Matthiessen Lake", "lat": 41.30027, "lon": -89.02382, "dir": "right"}, {"href": "volatility.html", "title": "Volatility", "place": "Cascade Falls", "lat": 41.297, "lon": -89.02749, "dir": "top"}, {"href": "stochastic-calculus.html", "title": "Stochastic Calculus", "place": "Devil's Paint Box", "lat": 41.29444, "lon": -89.02735, "dir": "left"}, {"href": "market-making.html", "title": "Market Making", "place": "Dells Area", "lat": 41.29582, "lon": -89.02539, "dir": "right"}, {"href": "microstructure.html", "title": "Market Microstructure", "place": "The Fort", "lat": 41.29662, "lon": -89.02634, "dir": "left"}, {"href": "execution.html", "title": "Optimal Execution", "place": "Bluff Trail bridge", "lat": 41.29392, "lon": -89.02846, "dir": "bottom"}, {"href": "stat-arb.html", "title": "Statistical Arbitrage", "place": "Cedar Point", "lat": 41.29736, "lon": -89.02278, "dir": "top"}, {"href": "statistics.html", "title": "Statistics &amp; Overfitting", "place": "Matthiessen Dells Nature Preserve", "lat": 41.29337, "lon": -89.02508, "dir": "right"}, {"href": "options.html", "title": "Options Pricing", "place": "Lower Dells waterfall", "lat": 41.29684, "lon": -89.02158, "dir": "bottom"}, {"href": "probability.html", "title": "Probability", "place": "Bluff Trail", "lat": 41.29544, "lon": -89.01983, "dir": "right"}, {"href": "compute.html", "title": "Compute: Mac minis &amp; Local AI", "place": "Bluff Trail bridge (east)", "lat": 41.29643, "lon": -89.01983, "dir": "right"}];
+var PINS = [{"href": "fluid-dynamics.html", "title": "Fluid Dynamics", "place": "Lake Falls", "lat": 41.2991, "lon": -89.02506, "dir": "right"}, {"href": "portfolio.html", "title": "Portfolio Construction", "place": "Matthiessen Lake", "lat": 41.30027, "lon": -89.02382, "dir": "right"}, {"href": "volatility.html", "title": "Volatility", "place": "Cascade Falls", "lat": 41.297, "lon": -89.02749, "dir": "top"}, {"href": "stochastic-calculus.html", "title": "Stochastic Calculus", "place": "Devil's Paint Box", "lat": 41.29444, "lon": -89.02735, "dir": "left"}, {"href": "market-making.html", "title": "Market Making", "place": "Dells Area", "lat": 41.29582, "lon": -89.02539, "dir": "right"}, {"href": "microstructure.html", "title": "Market Microstructure", "place": "The Fort", "lat": 41.29662, "lon": -89.02634, "dir": "left"}, {"href": "execution.html", "title": "Optimal Execution", "place": "Bluff Trail bridge", "lat": 41.29392, "lon": -89.02846, "dir": "bottom"}, {"href": "stat-arb.html", "title": "Statistical Arbitrage", "place": "Cedar Point", "lat": 41.29736, "lon": -89.02278, "dir": "top"}, {"href": "statistics.html", "title": "Statistics &amp; Overfitting", "place": "Matthiessen Dells Nature Preserve", "lat": 41.29337, "lon": -89.02508, "dir": "right"}, {"href": "options.html", "title": "Options Pricing", "place": "Lower Dells waterfall", "lat": 41.29684, "lon": -89.02158, "dir": "bottom"}, {"href": "probability.html", "title": "Probability", "place": "Bluff Trail", "lat": 41.29544, "lon": -89.01983, "dir": "right"}, {"href": "compute.html", "title": "Compute: Macs, PCs &amp; Local AI", "place": "Bluff Trail bridge (east)", "lat": 41.29643, "lon": -89.01983, "dir": "right"}];
 var map = L.map('map', { scrollWheelZoom: false, zoomSnap: 0.25 });
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap' }).addTo(map);
 var dot = L.divIcon({ className: 'pin', iconSize: [12, 12] });

@@ -79,30 +79,57 @@ document.addEventListener('DOMContentLoaded', function () { mtcMath(document.bod
 <hr width="80%" size="3" noshade>
 <br>
 <table width="680" border="1" cellpadding="10" cellspacing="0" bgcolor="#ffffff"><tr><td align="left">
-<p>The math of running AI models locally on a cluster of Apple Mac minis.</p>
-<p><b>1. Why decode speed is a memory problem</b></p>
-<p>Generating one token reads every weight once. For \(P\) parameters stored at \(b\) bits on a machine with memory bandwidth \(B\):</p>
-<div class="eq">$$ \text{tokens/sec} \le \frac{B}{P b / 8} $$</div>
-<p>Example: 273 GB/s of unified memory bandwidth and a 32B-parameter model at 4 bits (16 GB) gives at most about 17 tokens/sec per stream. Batching several requests reuses each weight read, so total throughput scales well beyond that.</p>
-<p><b>2. Prefill is a compute problem</b></p>
-<div class="eq">$$ \text{FLOPs per token} \approx 2P $$</div>
-<p>Reading a long document costs roughly \(2Pn\) floating-point operations for \(n\) prompt tokens, and runs at GPU speed rather than memory speed.</p>
-<p><b>3. KV cache</b></p>
-<div class="eq">$$ \begin{aligned} \text{bytes} = 2 &\times \text{layers} \times \text{kv\_heads} \\ &\times \text{head\_dim} \times \text{bytes\_per\_value} \\ &\times \text{context\_length} \end{aligned} $$</div>
-<p>For a model with 64 layers, 8 KV heads, head dimension 128 and 16-bit values, that is 256 KB per token, or about 8 GB for a 32k-token context. Context length competes with model size for the same memory.</p>
-<p><b>4. Quantization error</b></p>
-<p>A uniform quantizer with step \(\Delta\) adds error with variance</p>
-<div class="eq">$$ \frac{\Delta^2}{12}, \qquad \Delta = \frac{\text{range}}{2^b} $$</div>
-<p>Each bit removed quadruples that variance. Group-wise scaling keeps \(\text{range}\) small, which is why 4-bit models stay close to full precision.</p>
-<p><b>5. Splitting a model across machines</b></p>
-<p>A model too large for one Mac mini is split into consecutive layer blocks across several, connected over Thunderbolt. For a single stream, each token passes through every machine in turn, so latency adds:</p>
-<div class="eq">$$ t_{\text{token}} = \sum_i t_{\text{compute}}(i) + (k - 1)\, t_{\text{link}} $$</div>
-<p>Pipelining many requests keeps every machine busy at once. Throughput scales with the number of machines while single-stream latency does not.</p>
+<p>The math of running AI locally by pooling together compute from many platforms: high-end Macs and PCs with almost 600 GB of usable VRAM between them.</p>
+<p><b>1. Every node's decode speed is a memory problem</b></p>
+<p>Each generated token reads every <i>active</i> weight once, so each machine's ceiling is set by its own bandwidth:</p>
+<div class="eq">$$ \text{tokens/sec}_i \le \frac{B_i}{P_{\text{active}} \cdot b/8} $$</div>
+<p>For the shared worker model (Qwen4 35B-A3B at Q4, about 1.8 GB read per token):</p>
+<table border="1" cellpadding="4" cellspacing="0">
+<tr><th>Node</th><th>Bandwidth</th><th>Ceiling</th></tr>
+<tr><td>M5 Ultra</td><td>1.2 TB/s</td><td>~660 tok/s (measured 130 with 1 user, ~355 with 7)</td></tr>
+<tr><td>M5 Max</td><td>up to 614 GB/s</td><td>~340 tok/s</td></tr>
+<tr><td>M2 Max</td><td>~400 GB/s</td><td>~220 tok/s</td></tr>
+<tr><td>RTX 5080</td><td>~960 GB/s</td><td>fast, but only 16 GB VRAM</td></tr>
+</table>
+<p>The model is mixture-of-experts, which is what makes pooling consumer hardware work at all. A dense 35B model would read about 20 GB per token, not 1.8. The brain shows the same thing: DeepSeek V4 Flash has 304B total parameters but only 13B active, so it reads about 6.9 GB per token instead of about 160 GB.</p>
+<p><b>2. Prefill is a compute problem, and it varies by node</b></p>
+<div class="eq">$$ \text{FLOPs per token} \approx 2P_{\text{active}} $$</div>
+<p>The worker needs about 6 GFLOP per prompt token. The M5 Ultra reads prompts at about 3,240 tok/s, about 20 TFLOPS effective. Smaller nodes have fewer GPU cores, so on a long prompt the gap between the M5 Ultra and a laptop is much bigger than in decode.</p>
+<p><b>3. KV cache decides which nodes can take which requests</b></p>
+<div class="eq">$$ \text{bytes/token} = 2 \times L_{\text{attn}} \times \text{kv\_heads} \times \text{head\_dim} \times \text{bytes/value} $$</div>
+<ul>
+<li><b>Qwen4</b> has full attention on only 10 of its 40 layers (the rest use a fixed-size SSM state): \(10 \times 2 \times 256 \times 2 \times 2\) = <b>20 KB/token</b>. That's about 5.4 GB for a full 262k context.</li>
+<li><b>DeepSeek V4 Flash</b> uses about 6.72 KiB per token (growing global cache only).</li>
+</ul>
+<p>Context is cheap, so what limits a node is weights plus free memory:</p>
+<ul>
+<li><b>M5 Ultra (256 GB):</b> both models plus caches use about 220 GB.</li>
+<li><b>M5 Max and M2 Max laptops:</b> about 21 GB of Qwen weights fits, but they run 32k context.</li>
+<li><b>RTX 5080 (16 GB):</b> can't hold the 21 GB model at all, so those PCs serve smaller models or image generation instead.</li>
+</ul>
+<p><b>4. Quantization error decides what fits where</b></p>
+<div class="eq">$$ \sigma^2 = \frac{\Delta^2}{12}, \qquad \Delta = \frac{\text{range}}{2^b} $$</div>
+<p>Each bit removed quadruples the variance. Q4_K_M (about 4.8 bits) and MXFP4 (about 4.25 bits) both use blocks of 32 weights with their own scales, which keeps the range small. That's the only reason a 35B model fits on a laptop with room for context.</p>
+<p><b>5. Pooling: replicas, not splitting</b></p>
+<p>There are two ways to pool machines:</p>
+<ul>
+<li><b>Split one model across machines:</b> every token passes through every machine, so each network hop is paid on every token.</li>
+<li><b>Give every machine its own copy:</b> the gateway sends each whole request to one machine.</li>
+</ul>
+<p>Over Tailscale, where a hop is 10&ndash;54 ms, splitting would cap one stream at single-digit tokens per second. Replicas pay the network once per request. So each node runs the full model, and the gateway spreads requests by weight:</p>
+<div class="eq">$$ \text{throughput} = \sum_i \text{throughput}_i, \qquad P(\text{node } i) = \frac{w_i}{\sum_j w_j} $$</div>
+<p>The M5 Ultra has weight 3 and each laptop has weight 1, so short requests split about 50/50 between the M5 Ultra and the laptops. The catch is eligibility. Prompts over 32k only fit on the M5 Ultra, and last week that was about 97% of <code>worker</code> tokens. Pooling multiplies capacity for short requests. Long agent prompts stay on the M5 Ultra.</p>
+<p>Pooling also adds mismatches you have to handle:</p>
+<ul>
+<li>different model builds on different machines (Qwen 3.6 on one, Qwen 4 on another)</li>
+<li>runtimes that reject parameters others accept (Ollama returned an error for <code>reasoning_effort: "off"</code>)</li>
+<li>nodes that go to sleep</li>
+</ul>
+<p>The gateway handles these with fallbacks: a failed request moves to the next node, ending at the M5 Ultra.</p>
 <p><b>6. Local vs. hosted</b></p>
 <p>Hardware costing \(C\) amortized over \(Y\) years, plus power, breaks even against a hosted price of \(c\) per million tokens at</p>
 <div class="eq">$$ \text{tokens/year} = \frac{C / Y + \text{power}}{c} \times 10^6 $$</div>
 <p>Above that volume, local is cheaper. It also keeps all data on your own hardware.</p>
-
 </td></tr></table>
 <br>
 <hr width="80%" size="3" noshade>

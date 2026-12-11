@@ -401,7 +401,7 @@ negative ones look milder than they were. As a filter for the PEAD book (skip bu
 days of a 2.01, 4.01 or 4.02 8-K) it would touch 4.4% of trades and add about 0.3%/yr at most:
 not worth a new trial now. Restatement and impairment samples are too small to trust.
 
-## PCA residual reversion (Avellaneda-Lee s-score)        owner: TODO     status: pre-registered
+## PCA residual reversion (Avellaneda-Lee s-score)        owner: TODO     status: dead (pre-registered, run once 2026-12-11)
 
 Pre-registered 2026-12-11, before any run on real data. Code: `engine/mtc/research/statarb.py`
 (debugged on synthetic panels only, `tests/test_statarb.py`); mathematics in
@@ -476,9 +476,105 @@ equal-weight universe with t under 2 is dead regardless of the long-short number
   costs, in absolute terms and minus the equal-weight return of the estimation set
   (open to open).
 
-Results: (to be filled in after the single run)
+### Results (run once on 2026-12-11, exactly as registered)
 
-## Factor-hedging the PEAD book        owner: TODO     status: pre-registered
+`cd engine && python3 -m mtc.research.statarb` (about a minute). Output verbatim:
+
+PCA residual reversion: 2014-01-02 to 2026-12-09, 3254 days. Estimation set 2277 stocks, k = 15.0 factors on average (noise variance 0.44), 424 longs and 380 shorts open on average, 0 flat days.
+Long-short turnover 68x a year per side (trading cost 16.7%/yr, borrow 1.0%/yr); long-leg turnover 28x. Newey-West lags 7.
+
+| series | annual return | vol | Sharpe | NW t | max drawdown |
+|---|---|---|---|---|---|
+| long-short, gross | +5.8% | 4.5% | 1.29 | 4.0 | 6.1% |
+| long-short, net | -11.9% | 4.5% | -2.65 | -8.4 | 78.9% |
+| long leg alone, gross | +14.6% | 20.8% | 0.70 | 2.5 | 44.5% |
+| long leg alone, net | +7.7% | 20.8% | 0.37 | 1.3 | 45.0% |
+| equal-weight estimation set | +11.6% | 19.9% | 0.58 | 2.1 | 43.1% |
+| long leg net minus equal weight | -3.9% | 3.3% | -1.16 | -3.9 | 39.9% |
+
+| year | L/S gross | L/S net | net Sharpe | long leg net | equal weight | long net minus EW | longs | shorts | k |
+|---|---|---|---|---|---|---|---|---|---|
+| 2014 | +1.9% | -16.0% | -5.65 | +3.8% | +9.4% | -5.6% | 314 | 275 | 15.0 |
+| 2015 | +2.7% | -16.3% | -4.77 | -11.0% | -4.6% | -6.5% | 329 | 289 | 15.0 |
+| 2016 | +8.0% | -9.5% | -2.82 | +18.6% | +21.9% | -3.3% | 333 | 298 | 15.0 |
+| 2017 | +4.1% | -13.7% | -4.91 | +14.8% | +19.4% | -4.6% | 382 | 323 | 15.0 |
+| 2018 | +7.2% | -11.6% | -3.47 | -12.7% | -10.1% | -2.6% | 374 | 336 | 15.0 |
+| 2019 | +4.9% | -11.2% | -3.85 | +26.6% | +27.2% | -0.6% | 401 | 343 | 15.0 |
+| 2020 | +22.0% | +4.8% | 0.60 | +32.9% | +27.4% | +5.5% | 434 | 335 | 15.0 |
+| 2021 | +7.7% | -12.3% | -2.47 | +18.8% | +21.0% | -2.2% | 412 | 526 | 15.0 |
+| 2022 | +3.8% | -12.7% | -2.62 | -22.1% | -15.7% | -6.4% | 485 | 390 | 15.0 |
+| 2023 | +7.6% | -8.1% | -1.99 | +14.6% | +16.7% | -2.1% | 466 | 410 | 15.0 |
+| 2024 | -2.7% | -18.0% | -4.34 | +5.8% | +14.2% | -8.4% | 503 | 443 | 15.0 |
+| 2025 | +9.1% | -9.1% | -1.74 | +10.9% | +14.9% | -3.9% | 527 | 481 | 15.0 |
+| 2026 | -1.7% | -21.6% | -3.86 | -1.5% | +8.6% | -10.1% | 559 | 504 | 15.0 |
+
+**Verdict: dead, on both kill conditions.**
+
+- The effect exists before costs: long-short gross +5.8%/yr at 4.5% volatility, Sharpe 1.29,
+  NW t 4.0, positive in 11 of 13 years. That is in line with the tail end of the paper's
+  sample (Sharpe 0.9 for 2003 to 2007), so the implementation is doing what the paper does.
+- It does not survive costs: the book turns over 68 times a year per side and pays 16.7%/yr
+  in spread and impact plus 1.0%/yr borrow, for a net -11.9%/yr (Sharpe -2.65). The gross edge
+  is about 4 bps per dollar traded; our cheapest possible trade is 7 bps (2 bps spread floor +
+  5 bps impact) and the average here is about 12 bps. No cost assumption we could defend
+  closes that gap.
+- Long leg alone (what the firm could trade): +14.6%/yr gross against +11.6%/yr for the
+  equal-weight universe, so the long signals do pick stocks that bounce (+3.0%/yr gross), but
+  after costs the leg earns +7.7%/yr, 3.9%/yr BELOW simply holding the universe (t -3.9).
+  Negative in 12 of 13 years.
+- The Marchenko-Pastur count hit the cap of 15 on every single day. With N about 2,300 and
+  T = 252 the fitted edge is far below the top of the real bulk (idiosyncratic variance shares
+  differ across stocks and returns are fat-tailed, which the Marchenko-Pastur law does not
+  allow for), so on this universe the edge is not a usable factor count and the cap did the
+  work. See MATH.md, section 2.
+- 2020 is the only positive net year (+4.8%): reversion pays when liquidity is scarce, which
+  is the mechanism, and also when our cost estimate is least reliable.
+
+### Post-hoc variant (one, as allowed; NOT pre-registered; trial 2)
+
+Chosen after seeing the result above, to ask whether trading less often rescues it: the same
+rules, but signals are recomputed and the book traded only every 5th day
+(`python3 -m mtc.research.statarb --every 5`). Output verbatim:
+
+POST-HOC variant: signals and trades every 5 days: 2014-01-02 to 2026-12-09, 3254 days. Estimation set 2276 stocks, k = 15.0 factors on average (noise variance 0.44), 387 longs and 348 shorts open on average, 0 flat days.
+Long-short turnover 39x a year per side (trading cost 9.4%/yr, borrow 1.0%/yr); long-leg turnover 18x. Newey-West lags 7.
+
+| series | annual return | vol | Sharpe | NW t | max drawdown |
+|---|---|---|---|---|---|
+| long-short, gross | +4.0% | 4.4% | 0.90 | 2.9 | 7.4% |
+| long-short, net | -6.4% | 4.6% | -1.39 | -4.6 | 56.8% |
+| long leg alone, gross | +13.0% | 20.4% | 0.64 | 2.3 | 43.3% |
+| long leg alone, net | +8.6% | 20.4% | 0.42 | 1.5 | 43.6% |
+| equal-weight estimation set | +11.6% | 19.9% | 0.58 | 2.1 | 43.1% |
+| long leg net minus equal weight | -3.1% | 3.9% | -0.78 | -3.1 | 33.5% |
+
+| year | L/S gross | L/S net | net Sharpe | long leg net | equal weight | long net minus EW | longs | shorts | k |
+|---|---|---|---|---|---|---|---|---|---|
+| 2014 | +2.3% | -8.3% | -2.67 | +5.0% | +9.4% | -4.4% | 279 | 250 | 15.0 |
+| 2015 | -0.1% | -11.1% | -3.29 | -9.9% | -4.6% | -5.3% | 300 | 263 | 15.0 |
+| 2016 | +5.0% | -5.3% | -1.55 | +21.7% | +22.0% | -0.3% | 300 | 271 | 15.0 |
+| 2017 | -0.0% | -10.2% | -3.41 | +15.0% | +19.5% | -4.5% | 344 | 303 | 15.0 |
+| 2018 | +4.5% | -6.5% | -1.72 | -12.0% | -10.0% | -2.0% | 335 | 306 | 15.0 |
+| 2019 | +1.2% | -8.2% | -2.57 | +26.8% | +27.5% | -0.7% | 358 | 320 | 15.0 |
+| 2020 | +16.0% | +5.9% | 0.76 | +32.1% | +27.6% | +4.5% | 383 | 308 | 15.0 |
+| 2021 | +8.1% | -3.5% | -0.63 | +11.6% | +21.0% | -9.4% | 417 | 475 | 15.0 |
+| 2022 | +7.2% | -2.7% | -0.56 | -16.1% | -15.8% | -0.3% | 443 | 352 | 15.0 |
+| 2023 | +7.1% | -2.1% | -0.54 | +14.6% | +16.9% | -2.3% | 419 | 375 | 15.0 |
+| 2024 | -0.5% | -9.4% | -2.17 | +9.1% | +14.2% | -5.1% | 460 | 401 | 15.0 |
+| 2025 | +4.0% | -6.9% | -1.37 | +12.7% | +15.1% | -2.4% | 476 | 450 | 15.0 |
+| 2026 | -3.4% | -15.0% | -2.62 | +0.3% | +8.5% | -8.1% | 526 | 455 | 15.0 |
+
+Turnover falls to 39x and costs to 9.4%/yr, but the gross return falls too (+4.0%/yr, Sharpe
+0.90) and net is still -6.4%/yr (Sharpe -1.39); the long leg is 3.1%/yr below equal weight.
+Slower trading does not rescue it. No further variants.
+
+**Decision (2026-12-11).** Dead at our costs, like the weekly-reversal factor in the price
+screen, and for the same reason. Not to be retried on daily bars with this cost model. What
+would be a different hypothesis, not a retry: intraday entry with passive (limit-order)
+execution that earns rather than pays the spread, which needs quote data we do not have.
+Trials: 2.
+
+## Factor-hedging the PEAD book        owner: TODO     status: tested, IWM hedge kept (pre-registered, run once 2026-12-11)
 
 Pre-registered 2026-12-11, before any run. Code: `engine/mtc/research/hedging.py`.
 
@@ -548,27 +644,114 @@ above: deflated Sharpe at N = 27 for every variant.
   the unhedged Sharpe is mostly market beta and is shown for scale only, and this
   calendar-time book (every top-quintile name) is not the capped 150-name engine book.
 
-Results: (to be filled in after the single run)
+### Results (run once on 2026-12-11, exactly as registered)
+
+`cd engine && python3 -m mtc.research.hedging`. The book: 146,733 SUE events, 96,946 eligible
+(in the liquid universe with a price), 19,589 in the top quintile, 17,856 positions after
+merging overlaps; 329 names held on average (105 to 822); gross +15.6%/yr, entry and exit
+costs 1.05%/yr. All 13 hedge instruments were available (XLRE entered the overlay on
+2016-10-10, XLC on 2019-06-21). Output verbatim:
+
+2014-01-02 to 2026-12-10, 3255 days; deflated Sharpe at 27 trials; per $1 of PEAD book.
+
+| variant | annual return | vol | Sharpe | max drawdown | PSR | deflated Sharpe | NW t (60) | hedge cost/yr | hedge gross | corr to IWM |
+|---|---|---|---|---|---|---|---|---|---|---|
+| unhedged | +14.6% | 20.5% | 0.71 | 43.4% | 0.994 | 0.695 | 3.1 | 0.00% | 0.00 | +0.97 |
+| IWM beta | +3.9% | 5.1% | 0.76 | 14.7% | 0.996 | 0.749 | 2.7 | 0.90% | 0.88 | +0.00 |
+| PCA factors | -0.5% | 3.3% | -0.15 | 14.8% | 0.293 | 0.005 | -0.6 | 1.68% | 1.09 | -0.01 |
+| Ledoit-Wolf min-variance ETFs | +1.4% | 5.2% | 0.28 | 18.1% | 0.837 | 0.152 | 1.2 | 1.39% | 1.11 | +0.21 |
+| Kalman beta IWM | +4.6% | 4.6% | 1.00 | 11.9% | 1.000 | 0.931 | 4.0 | 1.05% | 0.86 | +0.02 |
+
+| year | unhedged | IWM beta | PCA factors | Ledoit-Wolf min-variance ETFs | Kalman beta IWM |
+|---|---|---|---|---|---|
+| 2014 | +13.7% | +7.4% | +0.5% | +3.3% | +6.7% |
+| 2015 | +6.8% | +8.8% | +3.6% | +6.3% | +8.7% |
+| 2016 | +20.8% | +1.2% | +2.2% | +3.5% | +2.9% |
+| 2017 | +22.1% | +9.5% | +0.4% | +1.8% | +8.4% |
+| 2018 | -5.5% | +3.0% | -0.7% | +1.4% | +2.0% |
+| 2019 | +26.3% | +3.7% | -2.6% | +0.7% | +3.5% |
+| 2020 | +23.5% | -10.3% | -9.5% | -4.7% | -2.9% |
+| 2021 | +31.8% | +15.5% | +3.9% | +9.5% | +17.2% |
+| 2022 | -8.3% | +6.8% | +4.9% | +7.1% | +6.5% |
+| 2023 | +19.5% | +2.7% | -3.3% | -3.7% | +3.3% |
+| 2024 | +18.3% | +7.8% | +1.8% | +1.0% | +6.9% |
+| 2025 | +11.1% | -4.5% | -5.0% | -6.2% | -3.1% |
+| 2026 | +8.7% | -1.6% | -2.5% | -1.6% | -0.4% |
+
+Hedge details: rolling IWM beta averaged 0.88 (sd 0.07 through time); Kalman beta 0.86 (sd
+0.09); the PCA hedge used 15 factors every time (the cap, as in the reversion test) with 1.09
+of gross single-stock notional; the Ledoit-Wolf overlay averaged shrinkage intensity 0.16 and
+mean weights IWM -0.49, XLI -0.12, XLY -0.09, XLF -0.07, SPY -0.06, XLB -0.05, XLK -0.05,
+XLRE -0.03, XLV -0.02, XLC -0.02, XLP +0.01, XLU 0.00, XLE 0.00 (1.11 gross).
+
+**Verdict by the registered decision rule: nothing replaces the IWM beta hedge.**
+
+- **PCA factor hedge: does not help; it removes the return.** Volatility falls the most (3.3%)
+  but the return goes to -0.5%/yr (Sharpe -0.15). Fifteen statistical factors of the same
+  universe span most of what a diversified 330-name book earns, including whatever part of
+  the PEAD return is common to good-news stocks, and the hedge costs 1.7%/yr to carry.
+- **Ledoit-Wolf minimum-variance ETF overlay: does not help.** Sharpe 0.28 against 0.76,
+  volatility no lower than the plain IWM hedge (5.2% vs 5.1%), a deeper drawdown (18.1%), and
+  it leaves 0.21 correlation to IWM. Thirteen collinear instruments on 252 days are too many
+  even after shrinkage: the extra weights are estimation noise that costs 1.4%/yr and gives
+  back return. This agrees with the earlier rejected SPY+IWM overlay (PEAD entry, item 8).
+- **Kalman beta: better, but short of the bar.** Sharpe 1.00 against 0.76 (+0.24, above the
+  0.15 threshold), max drawdown 11.9% against 14.7% (better), deflated Sharpe 0.931 at 27
+  trials (below the 0.95 the rule requires). So it does not replace the IWM beta hedge on
+  this evidence. Most of the gap is one year: 2020, -2.9% against -10.3%, when the book's
+  beta moved faster than a 252-day window can follow. Excluding 2020 the two are within 0.2%/yr
+  of each other (+5.1% and +5.3%/yr; Sharpe 1.18 and 1.31). A one-episode advantage with a pre-set q is a reason to carry the
+  Kalman beta alongside the rolling beta in the paper run and compare, not to switch.
+- The plain IWM hedge here (Sharpe 0.76, +3.9%/yr, deflated Sharpe 0.75 at 27 trials) is
+  weaker than the engine book in item 8 of the PEAD entry (0.85): this is the uncapped
+  calendar-time book, it charges 1%/yr borrow on the hedge (nearly all of the 0.9%/yr hedge
+  cost), and it counts 27 trials. It is also weak recently: 2025 and 2026 are negative for
+  every hedged variant.
+- Survivorship applies to every hedged row as written in the pre-registration: the hedges'
+  history includes dead companies and the book's does not, which flatters them all by a
+  similar amount and so matters less for the comparison than for the levels.
+
+**Decision (2026-12-11).** Keep the single IWM beta hedge. Do not build the PCA or
+minimum-variance overlays. Log the Kalman beta next to the rolling beta during the paper run;
+revisit only with out-of-sample (paper) data. PEAD-family trials so far: 27.
 
 ## Placebo and bootstrap tests of the earnings drift   (2026-12-11)
 
 Rebuilt in numpy for speed: every liquid-universe SUE event since mid-2012 (93,883), a 60-day
 path of returns against the equal-weight universe from the entry open, top quintile by
-trailing-year breakpoints, equal-weight calendar-time portfolio. Gross of costs, so the numbers
-sit a little below the event-study tool's.
+trailing-year breakpoints, equal-weight calendar-time portfolio, gross of costs. Days with
+fewer than 20 holdings are dropped. (A first run kept them and reported Sharpe 0.54: in the
+last week of data only 1 to 9 events had complete 60-day paths, and a single stock's -9% day
+became the portfolio's return. Corrected.)
 
-- Real portfolio: +2.8%/yr over the benchmark, Sharpe 0.54 (3,612 days).
+- Real portfolio: +4.2%/yr over the benchmark gross, Sharpe 0.96 (3,606 days).
 - Placebo: 10,000 runs that shuffle the SUE values among events in the same month. Same
   dates, same stocks, same number of holdings; only the link between surprise and stock is
-  broken. Null Sharpe: mean 0.19, 95th percentile 0.49, 99th 0.60. p = 0.024.
+  broken. Null Sharpe: mean 0.37, 95th percentile 0.63, 99th 0.74, max 1.02. p = 0.0002
+  (2 of 10,000 shuffles did as well).
 - The placebo mean is not zero: buying any stock that just announced earnings beats the
-  universe by about Sharpe 0.19. That is the known earnings-announcement premium (Frazzini &
-  Lamont 2007), and part of what the PEAD book earns comes from it rather than from the
-  surprise.
-- Stationary block bootstrap (mean block 20 days, 5,000 resamples) of the real series: Sharpe
-  95% interval [-0.28, 1.49], P(Sharpe <= 0) = 0.10. With 60-day overlapping holdings,
-  daily returns are strongly autocorrelated, so the effective sample is much smaller than 3,612
-  days. That's weaker than the PSR (which assumes independent days) suggested.
+  universe by about Sharpe 0.37. That's the known earnings-announcement premium (Frazzini &
+  Lamont 2007). Part of what the PEAD book earns comes from it rather than from the surprise.
+- Stationary block bootstrap (mean block 20 days, 5,000 resamples), which respects the
+  autocorrelation from overlapping 60-day holdings: Sharpe 95% interval [0.37, 1.56],
+  P(Sharpe <= 0) = 0.0002.
 
-Reading: the surprise carries real information (beats 97.6% of placebos), but 14 years of one
-signal can't pin the size down. The paper run, and the delisted-company data, are what will.
+### Parameter grid and probability of backtest overfitting
+
+Same construction, 4 selection cut-offs x 7 holding periods (gross Sharpe):
+
+| | 5d | 10d | 20d | 40d | 60d | 90d | 120d |
+|---|---|---|---|---|---|---|---|
+| top 10% | 0.49 | 0.24 | 0.79 | 0.86 | 0.78 | 0.83 | 0.50 |
+| top 20% | 0.69 | 0.79 | 0.90 | 0.99 | **1.00** | 1.03 | 0.78 |
+| top 30% | 0.59 | 0.53 | 0.75 | 0.93 | 1.08 | 1.04 | 0.75 |
+| top 50% | 0.57 | 0.37 | 0.54 | 0.85 | 0.98 | 0.93 | 0.71 |
+
+Bold is the pre-registered cell. All 28 cells are positive; 40 to 90-day holds are best in every
+row. PBO by combinatorially symmetric cross-validation (16 blocks, 12,870 splits) is 0.67:
+picking the best cell in-sample doesn't beat the median cell out of sample. That's expected when
+the cells are this similar. It says don't tune these parameters (we didn't), not that the edge
+is absent. Deflated Sharpe of the best cell counting all 28: 0.98.
+
+Reading: the surprise carries real information, and the result is a broad plateau rather than a
+lucky spike. What still isn't settled is size after costs and survivorship.

@@ -28,7 +28,7 @@ class Gateway:
         self.rejections: dict[str, int] = defaultdict(int)
 
     def pending(self, strategy: str, symbol: str) -> float:
-        return sum(o.signed_qty for o in self.inflight.values()
+        return sum(o.signed_remaining for o in self.inflight.values()
                    if o.strategy == strategy and o.symbol == symbol)
 
     def set_targets(self, cfg: StrategyConfig, targets: dict[str, float], now: datetime) -> list[Order]:
@@ -43,7 +43,7 @@ class Gateway:
             remaining = abs(delta)
             while remaining > 1e-9:                       # split big moves into allowed order sizes
                 qty = min(remaining, cfg.limits.max_order_qty)
-                o = Order(cfg.name, symbol, side, qty, ts=now)
+                o = Order(cfg.name, symbol, side, qty, ts=now, arrival=self.ledger.last.get(symbol))
                 reason = self.risk.check(o, cfg.limits, now, self.pending(cfg.name, symbol))
                 if reason:
                     o.status, o.reason = OrderStatus.REJECTED, reason
@@ -61,12 +61,24 @@ class Gateway:
     def on_fills(self, fills: list[Fill]) -> None:
         for f in fills:
             self.ledger.record_fill(f)
-            o = self.inflight.pop(f.order_id, None)
+            o = self.inflight.get(f.order_id)
             if o is not None:
-                o.status = OrderStatus.FILLED
+                o.filled += f.qty
+                if o.remaining <= 1e-9:
+                    o.status = OrderStatus.FILLED
+                    del self.inflight[f.order_id]
+                else:
+                    o.status = OrderStatus.PARTIAL
                 self.ledger.record_order(o)
             if self.broker.live:
                 self.alerts.send(f"FILL {f.strategy}: {f.side.value} {f.qty:g} {f.symbol} @ {f.price:.4f}")
+
+    def on_cancels(self, order_ids: list[str]) -> None:
+        for oid in order_ids:
+            o = self.inflight.pop(oid, None)
+            if o is not None:
+                o.status = OrderStatus.CANCELLED
+                self.ledger.record_order(o)
 
     def flatten(self, cfg: StrategyConfig, now: datetime) -> None:
         """Close every position a strategy holds (used when retiring or halting a strategy)."""

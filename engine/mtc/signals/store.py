@@ -1,0 +1,129 @@
+"""SQLite store for raw text items and the signals scored from them.
+
+Times are naive UTC everywhere (Alpaca bars and news are UTC). Anything timezone-aware is
+converted to naive UTC on the way in.
+
+The availability rule: a signal's `ts` is when it could have been acted on, i.e. the item's
+publish time plus scoring latency. It is never the publish time itself. Context.signals() only
+returns signals with ts <= the current bar, so a backtest can't trade on news before it existed
+and was read.
+"""
+from __future__ import annotations
+
+import json
+import sqlite3
+from datetime import datetime, timezone
+from pathlib import Path
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS items (
+  id TEXT PRIMARY KEY, source TEXT, ts TEXT, symbols TEXT, headline TEXT, body TEXT, url TEXT);
+CREATE TABLE IF NOT EXISTS signals (
+  item_id TEXT, symbol TEXT, kind TEXT, ts TEXT, value REAL, meta TEXT, model TEXT,
+  prompt_version TEXT, scored_at TEXT,
+  PRIMARY KEY (item_id, symbol, kind, model, prompt_version));
+CREATE INDEX IF NOT EXISTS signals_lookup ON signals (symbol, kind, ts);
+CREATE INDEX IF NOT EXISTS items_ts ON items (ts);
+"""
+
+_FMT = "%Y-%m-%dT%H:%M:%S.%f"          # fixed width, so string order == time order
+
+
+def to_utc_naive(ts) -> datetime:
+    """datetime or ISO string (with or without Z/offset) -> naive UTC datetime."""
+    if isinstance(ts, str):
+        ts = datetime.fromisoformat(ts.strip().replace("Z", "+00:00"))
+    if ts.tzinfo is not None:
+        ts = ts.astimezone(timezone.utc).replace(tzinfo=None)
+    return ts
+
+
+def _iso(ts) -> str:
+    return to_utc_naive(ts).strftime(_FMT)
+
+
+class SignalStore:
+    """`model`/`prompt_version` pick which scoring run query() serves. Leave them None to serve,
+    for each item, the most recently scored version."""
+
+    def __init__(self, path: str | Path = ":memory:", model: str | None = None,
+                 prompt_version: str | None = None):
+        self.path = str(path)
+        if self.path != ":memory:":
+            Path(self.path).parent.mkdir(parents=True, exist_ok=True)
+        self.db = sqlite3.connect(self.path)
+        self.db.executescript(SCHEMA)
+        self.model = model
+        self.prompt_version = prompt_version
+
+    # ---- items --------------------------------------------------------------------
+    def add_items(self, items) -> int:
+        """Insert raw items (dicts with id, ts, symbols, headline, body; optional source, url).
+        Existing ids are left alone. Returns how many were new."""
+        n = 0
+        for it in items:
+            cur = self.db.execute(
+                "INSERT OR IGNORE INTO items VALUES (?,?,?,?,?,?,?)",
+                (str(it["id"]), it.get("source", ""), _iso(it["ts"]),
+                 json.dumps([s.upper() for s in it.get("symbols", [])]),
+                 it.get("headline", ""), it.get("body", ""), it.get("url", "")))
+            n += cur.rowcount
+        self.db.commit()
+        return n
+
+    def items(self, since=None, unscored_for: tuple[str, str, str] | None = None) -> list[dict]:
+        """Items (oldest first), optionally only those published at/after `since` and only those
+        with at least one symbol not yet scored for (kind, model, prompt_version)."""
+        q, a = "SELECT id, source, ts, symbols, headline, body, url FROM items", []
+        if since is not None:
+            q, a = q + " WHERE ts >= ?", [_iso(since)]
+        rows = self.db.execute(q + " ORDER BY ts, id", a).fetchall()
+        done = self.scored(*unscored_for) if unscored_for else set()
+        out = []
+        for id_, source, ts, symbols, headline, body, url in rows:
+            syms = json.loads(symbols)
+            if unscored_for and all((id_, s) in done for s in syms):
+                continue
+            out.append({"id": id_, "source": source, "ts": datetime.strptime(ts, _FMT),
+                        "symbols": syms, "headline": headline, "body": body, "url": url})
+        return out
+
+    # ---- signals ------------------------------------------------------------------
+    def scored(self, kind: str, model: str, prompt_version: str) -> set[tuple[str, str]]:
+        return set(self.db.execute(
+            "SELECT item_id, symbol FROM signals WHERE kind=? AND model=? AND prompt_version=?",
+            (kind, model, prompt_version)).fetchall())
+
+    def add_signal(self, item_id: str, symbol: str, kind: str, ts, value: float, meta: dict | None = None,
+                   model: str = "", prompt_version: str = "", commit: bool = True) -> None:
+        """`ts` must be the availability time (publish time + latency), not the publish time."""
+        self.db.execute(
+            "INSERT OR REPLACE INTO signals VALUES (?,?,?,?,?,?,?,?,?)",
+            (str(item_id), symbol.upper(), kind, _iso(ts), float(value), json.dumps(meta or {}),
+             model, prompt_version, datetime.now(timezone.utc).replace(tzinfo=None).strftime(_FMT)))
+        if commit:
+            self.db.commit()
+
+    def commit(self) -> None:
+        self.db.commit()
+
+    def query(self, symbol: str, kind: str, start, end) -> list[tuple[datetime, float, dict]]:
+        """Signals for one symbol and kind with start <= ts <= end, oldest first."""
+        q = ("SELECT item_id, ts, value, meta, model, prompt_version, scored_at FROM signals "
+             "WHERE symbol=? AND kind=? AND ts>=? AND ts<=?")
+        a = [symbol.upper(), kind, _iso(start), _iso(end)]
+        if self.model is not None:
+            q, a = q + " AND model=?", a + [self.model]
+        if self.prompt_version is not None:
+            q, a = q + " AND prompt_version=?", a + [self.prompt_version]
+        latest: dict[str, tuple] = {}
+        for row in self.db.execute(q, a):
+            item = row[0]
+            if item not in latest or row[6] > latest[item][6]:      # newest scoring run per item
+                latest[item] = row
+        rows = sorted(latest.values(), key=lambda r: (r[1], r[0]))
+        return [(datetime.strptime(ts, _FMT), value, json.loads(meta)) for _, ts, value, meta, *_ in rows]
+
+    def count(self) -> tuple[int, int]:
+        return (self.db.execute("SELECT COUNT(*) FROM items").fetchone()[0],
+                self.db.execute("SELECT COUNT(*) FROM signals").fetchone()[0])

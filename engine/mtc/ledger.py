@@ -17,7 +17,7 @@ from .types import Fill, Order, Side
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS orders (
   id TEXT PRIMARY KEY, strategy TEXT, symbol TEXT, side TEXT, qty REAL, lim REAL,
-  ts TEXT, status TEXT, reason TEXT, mode TEXT);
+  ts TEXT, status TEXT, reason TEXT, mode TEXT, filled REAL DEFAULT 0, arrival REAL, broker_id TEXT);
 CREATE TABLE IF NOT EXISTS fills (
   order_id TEXT, strategy TEXT, symbol TEXT, side TEXT, qty REAL, price REAL, fee REAL,
   ts TEXT, mode TEXT);
@@ -55,9 +55,9 @@ class Ledger:
     # ---- writes -------------------------------------------------------------------
     def record_order(self, o: Order) -> None:
         self.db.execute(
-            "INSERT OR REPLACE INTO orders VALUES (?,?,?,?,?,?,?,?,?,?)",
+            "INSERT OR REPLACE INTO orders VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (o.id, o.strategy, o.symbol, o.side.value, o.qty, o.limit,
-             _iso(o.ts), o.status.value, o.reason, self.mode))
+             _iso(o.ts), o.status.value, o.reason, self.mode, o.filled, o.arrival, o.broker_id))
         self.db.commit()
 
     def record_fill(self, f: Fill) -> None:
@@ -95,6 +95,13 @@ class Ledger:
     # ---- reads --------------------------------------------------------------------
     def position(self, strategy: str, symbol: str) -> float:
         return self.lots[(strategy, symbol)].qty
+
+    def net_positions(self) -> dict[str, float]:
+        """Firm-wide position per symbol (all strategies), for reconciling with the broker."""
+        out: dict[str, float] = defaultdict(float)
+        for (s, sym), lot in self.lots.items():
+            out[sym] += lot.qty
+        return {k: v for k, v in out.items() if abs(v) > 1e-9}
 
     def positions(self, strategy: str | None = None) -> dict[tuple[str, str], float]:
         return {k: v.qty for k, v in self.lots.items()

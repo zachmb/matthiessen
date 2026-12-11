@@ -17,6 +17,7 @@ class OrderStatus(str, Enum):
     NEW = "new"
     REJECTED = "rejected"
     SUBMITTED = "submitted"
+    PARTIAL = "partial"
     FILLED = "filled"
     CANCELLED = "cancelled"
 
@@ -43,10 +44,21 @@ class Order:
     id: str = field(default_factory=lambda: f"o{next(_ids)}")
     status: OrderStatus = OrderStatus.NEW
     reason: str = ""                    # rejection reason, if any
+    filled: float = 0.0                 # quantity filled so far (orders can fill in parts)
+    arrival: float | None = None        # last price when the order was created, for TCA
+    broker_id: str | None = None        # the venue's id for this order
 
     @property
     def signed_qty(self) -> float:
         return self.qty if self.side is Side.BUY else -self.qty
+
+    @property
+    def remaining(self) -> float:
+        return max(0.0, self.qty - self.filled)
+
+    @property
+    def signed_remaining(self) -> float:
+        return self.remaining if self.side is Side.BUY else -self.remaining
 
 
 @dataclass(frozen=True)

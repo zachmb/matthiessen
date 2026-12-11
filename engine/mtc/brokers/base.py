@@ -25,6 +25,11 @@ class Broker(ABC):
     def cancel(self, order_id: str) -> None:
         pass
 
+    def drain_cancels(self) -> list[str]:
+        """Ids of orders the venue cancelled or expired since the last call (e.g. day orders at
+        the close, unfilled IOC remainders). The gateway stops counting them as in flight."""
+        return []
+
     def positions(self) -> dict[str, float]:
         """Positions as the venue sees them, for reconciliation against the ledger."""
         return {}

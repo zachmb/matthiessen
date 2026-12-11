@@ -49,6 +49,12 @@ class FirmConfig:
     fee_per_share: float = 0.0
     fee_bps: float = 1.0
     slippage_bps: float = 2.0
+    # execution model for backtest and paper: "simple" (next open + slippage) or "realistic"
+    # (square-root impact, volume-capped partial fills, limit-order queue model; brokers/sim.py)
+    execution: str = "simple"
+    participation: float = 0.10        # max fraction of a bar's volume one order can take
+    impact_coef: float = 0.8           # Y in impact = Y * sigma_daily * sqrt(Q / ADV)
+    touch_fill_ratio: float = 0.3      # share of a limit order that fills when a bar only touches it
     strategies: dict[str, StrategyConfig] = field(default_factory=dict)
 
 
@@ -56,7 +62,10 @@ def load(path: str | Path) -> FirmConfig:
     raw = tomllib.loads(Path(path).read_text())
     firm = raw.get("firm", {})
     cfg = FirmConfig(**{k: firm[k] for k in
-                        ("firm_daily_loss_limit", "fee_per_share", "fee_bps", "slippage_bps") if k in firm})
+                        ("firm_daily_loss_limit", "fee_per_share", "fee_bps", "slippage_bps", "execution",
+                         "participation", "impact_coef", "touch_fill_ratio") if k in firm})
+    if cfg.execution not in ("simple", "realistic"):
+        raise ValueError(f"firm.execution must be 'simple' or 'realistic', got {cfg.execution!r}")
     for name, s in raw.get("strategy", {}).items():
         stage = s.get("stage", "backtest")
         if stage not in STAGES:

@@ -28,6 +28,8 @@ class Engine:
     state_dir: Path = Path("state")
     alerts: Alerter = field(default_factory=lambda: Alerter(None))
     only: list[str] | None = None        # restrict to these strategy names
+    signals: object | None = None        # SignalStore handed to every strategy's Context
+    allow_position_mismatch: bool = False
 
     def __post_init__(self):
         if self.mode not in MODE_STAGES:
@@ -45,10 +47,28 @@ class Engine:
         self.strats, self.ctx = {}, {}
         for name, cfg in self.active.items():
             self.strats[name] = cfg.load()
-            self.ctx[name] = Context(name, self.ledger)
+            self.ctx[name] = Context(name, self.ledger, signals=self.signals)
             self.ctx[name].params = cfg.params
             self.strats[name].on_start(self.ctx[name])
         self._day: date | None = None
+        self.reconcile()
+
+    def reconcile(self) -> None:
+        """Before trading against a real venue (live, or a broker's own paper account), the venue's
+        positions must match the ledger. A mismatch means fills were missed or someone traded the
+        account by hand, and trading on top of that is how losses get out of control."""
+        if not getattr(self.broker, "reconciles", False):
+            return
+        venue = {k: v for k, v in self.broker.positions().items() if abs(v) > 1e-9}
+        ours = self.ledger.net_positions()
+        diff = {s: (ours.get(s, 0.0), venue.get(s, 0.0)) for s in set(venue) | set(ours)
+                if abs(ours.get(s, 0.0) - venue.get(s, 0.0)) > 1e-6}
+        if diff:
+            msg = "positions don't match the venue (ledger, venue): " + ", ".join(f"{s} {a:g} vs {b:g}" for s, (a, b) in sorted(diff.items()))
+            self.ledger.event("*", "reconcile", msg)
+            self.alerts.send("RECONCILE " + msg)
+            if not self.allow_position_mismatch:
+                raise RuntimeError(msg)
 
     def run(self, bars: Iterable[Bar]) -> int:
         """Process bars. With a persistent ledger, bars at or before the last processed bar only
@@ -63,6 +83,8 @@ class Engine:
                 continue
             self.step(bar)
             last_ts, traded = bar.ts, traded + 1
+            if self.mode != "backtest":
+                self.ledger.set_meta("last_ts", last_ts.isoformat())   # long-running paper/live
         if last_ts is not None:
             self.ledger.snapshot(last_ts.date(), self.active)
             self.ledger.set_meta("last_ts", last_ts.isoformat())
@@ -84,6 +106,7 @@ class Engine:
 
         # 1. orders sent on earlier bars fill now
         self.gateway.on_fills(self.broker.on_bar(bar))
+        self.gateway.on_cancels(self.broker.drain_cancels())
         # 2. mark to market
         self.ledger.mark(bar.symbol, bar.close)
         # 3. loss limits

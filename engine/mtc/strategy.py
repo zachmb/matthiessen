@@ -13,6 +13,7 @@ paper and live.
 from __future__ import annotations
 
 from collections import defaultdict, deque
+from datetime import datetime, timedelta
 from typing import Mapping
 
 from .types import Bar
@@ -21,14 +22,17 @@ from .types import Bar
 class Context:
     """Read-only view of the world handed to a strategy on every bar."""
 
-    def __init__(self, strategy: str, ledger, max_history: int = 5000):
+    def __init__(self, strategy: str, ledger, max_history: int = 5000, signals=None):
         self._strategy = strategy
         self._ledger = ledger
+        self._signals = signals             # a SignalStore (mtc/signals), or None
+        self.now = None                     # timestamp of the bar being processed
         self._closes: dict[str, deque] = defaultdict(lambda: deque(maxlen=max_history))
         self._bars: dict[str, deque] = defaultdict(lambda: deque(maxlen=max_history))
         self.params: dict = {}
 
     def _record(self, bar: Bar) -> None:
+        self.now = bar.ts
         self._closes[bar.symbol].append(bar.close)
         self._bars[bar.symbol].append(bar)
 
@@ -40,6 +44,14 @@ class Context:
     def bars(self, symbol: str, n: int | None = None) -> list[Bar]:
         b = list(self._bars[symbol])
         return b if n is None else b[-n:]
+
+    def signals(self, symbol: str, kind: str, lookback: timedelta) -> list[tuple[datetime, float, dict]]:
+        """Signals of one kind for a symbol from the last `lookback`, oldest first.
+        Never returns anything stamped after the current bar, so backtests can't see the future."""
+        if self._signals is None or self.now is None:
+            return []
+        rows = self._signals.query(symbol, kind, self.now - lookback, self.now)
+        return [r for r in rows if r[0] <= self.now]
 
     def position(self, symbol: str) -> float:
         return self._ledger.position(self._strategy, symbol)

@@ -21,7 +21,7 @@ from pathlib import Path
 from . import config as config_mod
 from .accounting import payouts
 from .alerts import Alerter
-from .brokers.paper import PaperBroker
+from .brokers import paper_broker
 from .data import feed, synthetic, write_symbol
 from .engine import Engine
 from .ledger import Ledger
@@ -45,7 +45,7 @@ def _symbols(firm, names):
 
 
 def _paper_broker(firm):
-    return PaperBroker(firm.slippage_bps, firm.fee_bps, firm.fee_per_share)
+    return paper_broker(firm)
 
 
 def cmd_synth(a):
@@ -112,7 +112,7 @@ def cmd_report(a):
 def cmd_review(a):
     firm = config_mod.load(a.config)
     cfg = firm.strategies.get(a.name) or sys.exit(f"unknown strategy {a.name!r}")
-    ok, lines, _ = review(cfg, Ledger(a.db))
+    ok, lines, _ = review(cfg, Ledger(a.db), state_dir=a.state)
     print(f"{a.name} ({cfg.stage}, owner {cfg.owner})")
     print("\n".join("  " + l for l in lines))
     print("READY for the next stage: edit config/allocations.toml and open a PR." if ok else "NOT ready.")
@@ -181,6 +181,12 @@ def main(argv=None):
         s.add_argument("name", nargs="?")
         s.add_argument("--reason", default="")
         s.set_defaults(fn=fn)
+
+    # Extra commands live in mtc/commands/<name>.py, each with register(subparsers, root).
+    import pkgutil
+    from . import commands
+    for m in sorted(pkgutil.iter_modules(commands.__path__), key=lambda m: m.name):
+        importlib.import_module(f"{commands.__name__}.{m.name}").register(sub, ROOT)
 
     a = p.parse_args(argv)
     a.fn(a)

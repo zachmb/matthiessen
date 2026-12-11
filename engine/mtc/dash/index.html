@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>MTC desk</title>
+<link rel="icon" href="data:,">
+<style>
+body { background: #fff; color: #000; font-family: "Times New Roman", Times, serif; margin: 16px; font-size: 16px; }
+h1 { font-size: 28px; margin: 0 0 4px; }
+h2 { font-size: 20px; margin: 22px 0 6px; }
+a:link { color: #0000ee; } a:visited { color: #551a8b; }
+table { border-collapse: collapse; background: #fff; }
+th, td { border: 1px solid #808080; padding: 4px 6px; text-align: left; vertical-align: top; white-space: nowrap; }
+th { background: #c0c0c0; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+.wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; max-width: 100%; border: 2px solid #000; }
+.wrap > table { width: 100%; }
+.small { font-size: 13px; }
+.pos { color: #006600; } .neg { color: #cc0000; }
+.flag { display: inline-block; padding: 0 4px; border: 1px solid #000; font-size: 12px; font-weight: bold; margin-left: 4px; }
+.flag.halt { background: #ffcc00; } .flag.kill { background: #cc0000; color: #fff; }
+.bar { width: 90px; height: 10px; border: 1px solid #000; background: #fff; display: inline-block; vertical-align: middle; position: relative; }
+.bar > i { position: absolute; left: 0; top: 0; bottom: 0; background: #008000; }
+.bar.warn > i { background: #e0a000; } .bar.bad > i { background: #cc0000; }
+button { font-family: inherit; font-size: 14px; padding: 3px 8px; border: 2px outset #c0c0c0; background: #c0c0c0; cursor: pointer; }
+button:active { border-style: inset; }
+button.kill { background: #cc0000; color: #fff; border-color: #ff6666 #800000 #800000 #ff6666; font-weight: bold; }
+button.killall { font-size: 18px; padding: 8px 16px; }
+button.tab { margin-right: 4px; }
+button.tab.on { border-style: inset; background: #fff; font-weight: bold; }
+#status { margin: 6px 0 10px; }
+#banner { display: none; background: #cc0000; color: #fff; font-weight: bold; padding: 8px; border: 2px solid #000; margin: 8px 0; }
+#err { display: none; background: #ffffcc; border: 1px solid #000; padding: 6px; margin: 8px 0; }
+.totals td { font-weight: bold; }
+tr.sel td { background: #ffffcc; }
+tr.click { cursor: pointer; }
+svg { display: block; width: 100%; height: auto; background: #fff; }
+.chartbox { border: 2px solid #000; padding: 4px; max-width: 900px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+@media (max-width: 600px) {
+  body { margin: 8px; font-size: 15px; }
+  h1 { font-size: 22px; }
+  th, td { padding: 6px 5px; }
+  button { padding: 7px 10px; }
+  button.killall { width: 100%; }
+  #stratwrap { border: 0; overflow: visible; }
+  #strats, #strats tbody, #strats tr, #strats td { display: block; width: auto; }
+  #strats thead { display: none; }
+  #strats tr { border: 2px solid #000; margin-bottom: 10px; }
+  #strats td { border: 0; border-top: 1px solid #c0c0c0; white-space: normal; text-align: right; padding: 7px 8px; }
+  #strats td:first-child { border-top: 0; background: #c0c0c0; text-align: left; }
+  #strats td[data-l]::before { content: attr(data-l); float: left; font-weight: bold; padding-right: 8px; }
+  #strats td:empty, #strats td.blank { display: none; }
+  #strats td.act button { width: 100%; }
+}
+</style>
+</head>
+<body>
+<h1>Matthiessen Trading Company &mdash; desk</h1>
+<div class="small">Read-only view of the ledgers. Refreshes every 5 seconds.</div>
+<div id="banner">KILL SWITCH ON &mdash; ALL TRADING STOPPED</div>
+<div id="err"></div>
+<div class="row" id="tabs"></div>
+<div id="status" class="small"></div>
+
+<div class="row">
+  <button class="kill killall" id="killall">KILL ALL TRADING</button>
+  <button id="unkillall">Resume all</button>
+</div>
+
+<h2>Strategies</h2>
+<div class="wrap" id="stratwrap"><table id="strats"><thead><tr>
+  <th>Strategy</th><th>Stage</th><th>Owner</th><th class="num">P&amp;L</th><th class="num">Today</th>
+  <th>Loss limit used</th><th>Exposure used</th><th class="num">Fills today</th><th>Positions</th><th></th>
+</tr></thead><tbody></tbody></table></div>
+
+<h2>Equity: <span id="chartname">click a strategy</span></h2>
+<div class="chartbox"><svg id="chart" viewBox="0 0 800 260" preserveAspectRatio="xMidYMid meet"></svg></div>
+
+<h2>Recent fills</h2>
+<div class="wrap"><table id="fills"><thead><tr>
+  <th>Time</th><th>Strategy</th><th>Side</th><th class="num">Qty</th><th>Symbol</th><th class="num">Price</th><th class="num">Fee</th>
+</tr></thead><tbody></tbody></table></div>
+
+<h2>Halts, errors and rejections</h2>
+<div class="wrap"><table id="events"><thead><tr>
+  <th>Time</th><th>Kind</th><th>Strategy</th><th>Detail</th>
+</tr></thead><tbody></tbody></table></div>
+
+<p class="small">Kill and resume need the dashboard token (set <code>MTC_DASH_TOKEN</code> on the server). The kill switch stops new orders; it does not close positions.</p>
+
+<script>
+"use strict";
+var state = { db: sessionStorage.getItem("mtc_db") || "paper", sel: null, data: null };
+
+function esc(s) {
+  return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+    return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+  });
+}
+function when(ts) {
+  var s = String(ts || "").replace("T", " ").slice(0, 19);
+  return s.slice(11) === "00:00:00" ? s.slice(0, 10) : s;
+}
+function money(x) {
+  if (x == null || isNaN(x)) return "&mdash;";
+  var s = Math.abs(x).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return '<span class="' + (x > 0.005 ? "pos" : x < -0.005 ? "neg" : "") + '">' + (x < -0.005 ? "-$" : "$") + s + "</span>";
+}
+function bar(pct) {
+  if (pct == null) return '<span class="small">no limit</span>';
+  var w = Math.max(0, Math.min(100, pct));
+  var cls = pct >= 90 ? "bad" : pct >= 60 ? "warn" : "";
+  return '<span class="bar ' + cls + '"><i style="width:' + w + '%"></i></span> <span class="small">' + pct.toFixed(0) + "%</span>";
+}
+function token(force) {
+  var t = sessionStorage.getItem("mtc_token");
+  if (!t || force) {
+    t = prompt("Dashboard token (MTC_DASH_TOKEN):");
+    if (t) sessionStorage.setItem("mtc_token", t);
+  }
+  return t;
+}
+function headers() {
+  var t = sessionStorage.getItem("mtc_token");
+  return t ? { Authorization: "Bearer " + t } : {};
+}
+function api(path) {
+  return fetch(path, { headers: headers(), cache: "no-store" }).then(function (r) {
+    if (r.status === 401) { token(true); throw new Error("token needed"); }
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    return r.json();
+  });
+}
+function showErr(msg) {
+  var e = document.getElementById("err");
+  e.style.display = msg ? "block" : "none";
+  e.textContent = msg || "";
+}
+
+function post(action, strategy) {
+  var who = strategy ? strategy : "ALL TRADING";
+  var reason = "";
+  if (action === "kill") {
+    if (!confirm("Stop " + who + "? No new orders will be sent.")) return;
+    reason = prompt("Reason (optional):") || "";
+  } else if (!confirm("Resume " + who + "?")) return;
+  var t = token(false);
+  if (!t) return;
+  fetch("/api/" + action, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: "Bearer " + t },
+    body: JSON.stringify(strategy ? { strategy: strategy, reason: reason } : { reason: reason })
+  }).then(function (r) {
+    return r.json().then(function (j) {
+      if (r.status === 401) { sessionStorage.removeItem("mtc_token"); }
+      if (!r.ok) alert(j.error || ("HTTP " + r.status)); else refresh();
+    });
+  }).catch(function (e) { alert("Request failed: " + e.message); });
+}
+
+function renderTabs(d) {
+  var labels = Object.keys(d.ledgers);
+  if (labels.indexOf(state.db) < 0) state.db = labels[0];
+  document.getElementById("tabs").innerHTML = labels.map(function (l) {
+    var L = d.ledgers[l];
+    return '<button class="tab' + (l === state.db ? " on" : "") + '" data-db="' + esc(l) + '">' + esc(l.toUpperCase()) +
+      (L.exists ? "" : " (no ledger yet)") + "</button>";
+  }).join("");
+}
+
+function renderStrats(L) {
+  var rows = L.strategies.map(function (s) {
+    var flags = (s.halted ? '<span class="flag halt" title="' + esc(s.halted) + '">HALTED</span>' : "") +
+                (s.killed ? '<span class="flag kill">KILLED</span>' : "") +
+                (s.in_config ? "" : '<span class="flag">not in config</span>');
+    var pos = s.positions.length ? s.positions.map(function (p) {
+      return esc(p.symbol) + " " + (+p.qty).toLocaleString();
+    }).join(", ") : '<span class="small">flat</span>';
+    var btn = s.killed
+      ? '<button data-act="unkill" data-s="' + esc(s.name) + '">Resume</button>'
+      : '<button class="kill" data-act="kill" data-s="' + esc(s.name) + '">KILL</button>';
+    return '<tr class="click' + (s.name === state.sel ? " sel" : "") + '" data-sel="' + esc(s.name) + '">' +
+      "<td><b>" + esc(s.name) + "</b>" + flags + '</td><td data-l="Stage">' + esc(s.stage) + '</td><td data-l="Owner">' + esc(s.owner) + "</td>" +
+      '<td class="num" data-l="P&amp;L">' + money(s.pnl) + (s.pnl_source === "close" ? '<br><span class="small">at last close</span>' : '') + '</td><td class="num" data-l="Today">' + money(s.pnl_today) + "</td>" +
+      '<td data-l="Loss limit">' + bar(s.loss_pct) + '</td><td data-l="Exposure">' + bar(s.gross_pct) + "</td>" +
+      '<td class="num" data-l="Fills today">' + s.fills_today + '</td><td data-l="Positions">' + pos + '</td><td class="act">' + btn + "</td></tr>";
+  });
+  var t = L.totals;
+  rows.push('<tr class="totals"><td>Firm</td><td class="blank"></td><td class="blank"></td><td class="num" data-l="P&amp;L">' + money(t.pnl) + '</td><td class="num" data-l="Today">' +
+    money(t.pnl_today) + '</td><td data-l="Loss limit">' + bar(L.firm_loss_pct) + '</td><td class="small" data-l="Gross">$' +
+    Math.round(t.gross).toLocaleString() + '</td><td class="num" data-l="Fills today">' + t.fills_today + '</td><td class="blank"></td><td class="blank"></td></tr>');
+  if (!L.strategies.length) rows.unshift('<tr><td colspan="10">No strategies in this ledger yet.</td></tr>');
+  document.querySelector("#strats tbody").innerHTML = rows.join("");
+}
+
+function renderChart(name, pts) {
+  var svg = document.getElementById("chart");
+  document.getElementById("chartname").textContent = name || "click a strategy";
+  if (!pts || pts.length < 2) {
+    svg.setAttribute("viewBox", "0 0 800 260");
+    svg.innerHTML = '<text x="400" y="130" text-anchor="middle" font-size="16" font-family="Times New Roman">' +
+      (name ? "Not enough history yet" : "Click a strategy row to see its equity curve") + "</text>";
+    return;
+  }
+  var W = Math.max(300, Math.round(svg.getBoundingClientRect().width) || 800);
+  var H = W < 500 ? 200 : 260, l = 70, r = 10, t = 14, b = 30;
+  svg.setAttribute("viewBox", "0 0 " + W + " " + H);
+  var ys = pts.map(function (p) { return p[1]; });
+  var lo = Math.min.apply(null, ys.concat([0])), hi = Math.max.apply(null, ys.concat([0]));
+  if (hi === lo) { hi += 1; lo -= 1; }
+  function X(i) { return l + (W - l - r) * i / (pts.length - 1); }
+  function Y(v) { return t + (H - t - b) * (hi - v) / (hi - lo); }
+  var line = pts.map(function (p, i) { return X(i).toFixed(1) + "," + Y(p[1]).toFixed(1); }).join(" ");
+  var last = ys[ys.length - 1];
+  var f = function (v) { return (v < 0 ? "-$" : "$") + Math.abs(Math.round(v)).toLocaleString(); };
+  svg.innerHTML =
+    '<g font-family="Times New Roman" font-size="13">' +
+    '<line x1="' + l + '" y1="' + t + '" x2="' + l + '" y2="' + (H - b) + '" stroke="#000"/>' +
+    '<line x1="' + l + '" y1="' + (H - b) + '" x2="' + (W - r) + '" y2="' + (H - b) + '" stroke="#000"/>' +
+    '<line x1="' + l + '" y1="' + Y(0).toFixed(1) + '" x2="' + (W - r) + '" y2="' + Y(0).toFixed(1) + '" stroke="#808080" stroke-dasharray="4 3"/>' +
+    '<text x="' + (l - 6) + '" y="' + (t + 4) + '" text-anchor="end">' + f(hi) + "</text>" +
+    '<text x="' + (l - 6) + '" y="' + (H - b) + '" text-anchor="end">' + f(lo) + "</text>" +
+    (Math.min(Y(0) - t, H - b - Y(0)) > 16 ? '<text x="' + (l - 6) + '" y="' + (Y(0) + 4).toFixed(1) + '" text-anchor="end">$0</text>' : "") +
+    '<text x="' + l + '" y="' + (H - 8) + '">' + esc(pts[0][0]) + "</text>" +
+    '<text x="' + (W - r) + '" y="' + (H - 8) + '" text-anchor="end">' + esc(pts[pts.length - 1][0]) + "</text>" +
+    '<polyline fill="none" stroke="' + (last >= 0 ? "#006600" : "#cc0000") + '" stroke-width="2" points="' + line + '"/>' +
+    "</g>";
+}
+
+function renderFills(list) {
+  document.querySelector("#fills tbody").innerHTML = list.length ? list.map(function (f) {
+    return "<tr><td>" + esc(when(f.ts)) + "</td><td>" + esc(f.strategy) + "</td><td>" + esc(f.side) +
+      '</td><td class="num">' + (+f.qty).toLocaleString() + "</td><td>" + esc(f.symbol) + '</td><td class="num">' +
+      (+f.price).toFixed(4) + '</td><td class="num">' + (+f.fee).toFixed(2) + "</td></tr>";
+  }).join("") : '<tr><td colspan="7">No fills yet.</td></tr>';
+}
+
+function renderEvents(list) {
+  document.querySelector("#events tbody").innerHTML = list.length ? list.map(function (e) {
+    var d = String(e.detail || "");
+    return "<tr><td>" + esc(when(e.ts)) + "</td><td><b>" + esc(e.kind) + "</b></td><td>" + esc(e.strategy) +
+      '</td><td style="white-space:normal;min-width:240px">' + esc(d.length > 300 ? d.slice(0, 300) + "..." : d) + "</td></tr>";
+  }).join("") : '<tr><td colspan="4">Nothing to report.</td></tr>';
+}
+
+function refresh() {
+  api("/api/summary").then(function (d) {
+    showErr(d.config_ok ? "" : "Could not read the strategy config; limits and stages are missing.");
+    state.data = d;
+    renderTabs(d);
+    var L = d.ledgers[state.db];
+    document.getElementById("banner").style.display = d.killed_all ? "block" : "none";
+    document.getElementById("status").innerHTML = "Ledger <b>" + esc(state.db) + "</b> as of " + esc(L.asof) +
+      " &middot; updated " + esc(d.server_time.replace("T", " "));
+    renderStrats(L);
+    if (!state.sel && L.strategies.length) state.sel = L.strategies[0].name;
+    var q = "db=" + encodeURIComponent(state.db);
+    return Promise.all([
+      state.sel ? api("/api/equity?" + q + "&strategy=" + encodeURIComponent(state.sel)) : Promise.resolve(null),
+      api("/api/fills?" + q + "&limit=25"),
+      api("/api/events?" + q + "&limit=25")
+    ]);
+  }).then(function (res) {
+    if (!res) return;
+    renderChart(state.sel, res[0] ? res[0].equity : null);
+    renderFills(res[1].fills);
+    renderEvents(res[2].events);
+  }).catch(function (e) { showErr("Could not reach the dashboard server: " + e.message); });
+}
+
+document.addEventListener("click", function (e) {
+  var el = e.target;
+  if (el.dataset && el.dataset.db) { state.db = el.dataset.db; state.sel = null; sessionStorage.setItem("mtc_db", state.db); refresh(); return; }
+  if (el.dataset && el.dataset.act) { e.stopPropagation(); post(el.dataset.act, el.dataset.s); return; }
+  var tr = el.closest && el.closest("tr[data-sel]");
+  if (tr) { state.sel = tr.dataset.sel; refresh(); }
+});
+document.getElementById("killall").onclick = function () { post("kill", null); };
+document.getElementById("unkillall").onclick = function () { post("unkill", null); };
+refresh();
+setInterval(refresh, 5000);
+</script>
+</body>
+</html>

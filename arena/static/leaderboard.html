@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Leaderboard - The Arena - Matthiessen Trading Company</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<center>
+<h1>Leaderboard</h1>
+<p class="navbar" id="nav">[ <a href="/">The Arena</a> ]</p>
+<hr width="80%" size="3" noshade>
+<br>
+<table class="box wide" border="1" cellpadding="10" cellspacing="0" bgcolor="#ffffff"><tr><td align="left">
+<form class="plain"><label for="pick">Challenge</label> <select id="pick"></select></form>
+<p class="clock" id="clock"></p>
+<div class="scroll" id="board"><p>Loading...</p></div>
+<p class="small" id="legend"></p>
+<h3>Why this is not sorted by return</h3>
+<p>Sorting by return rewards gambling. If fifty people each bet everything on one stock at full leverage, a few of them will post enormous returns by luck alone, and they will sit at the top of a return table above anyone who traded carefully. Run the same bet again and most of them are wiped out.</p>
+<p>So the rank here is by <b>Sharpe ratio</b>: average daily return divided by the standard deviation of daily returns, scaled to a year. It asks how much you made for the risk you took. To be ranked you also need a minimum number of trades and days holding a position. <b>PSR</b> (probabilistic Sharpe ratio) is the probability that your true Sharpe is above zero, allowing for the short sample and for lopsided or fat-tailed returns. A high Sharpe with a low PSR means it could easily be luck.</p>
+<div id="reveal" class="hidden">
+<h2>How the prices were made</h2>
+<p id="revealintro"></p>
+<div class="scroll" id="revealtable"></div>
+<p id="reveallesson">The stocks that could be traded for a profit were the trending one, the momentum one, the mean-reverting one and the pair. The rest were noise with different amounts of risk. If you made money on a random walk, that was luck, and the Sharpe ranking is built to pay less for it.</p>
+</div>
+</td></tr></table>
+<br>
+<hr width="80%" size="3" noshade>
+<div class="footer">
+<p>[ <a href="/">The Arena</a> | <a href="https://matthtc.com/">matthtc.com</a> | <a href="https://matthtc.com/careers.html">Join Us</a> | <a href="https://matthtc.com/disclosures.html">Disclosures</a> ]</p>
+<p>&copy; 2026 Matthiessen Trading Company. All rights reserved.</p>
+<p>The arena is a game played with pretend money on made-up prices. Nothing here is investment advice, or an offer or solicitation to buy or sell any security. Matthiessen Trading Company does not accept money from the public.</p>
+</div>
+</center>
+<script src="/static/common.js"></script>
+<script src="/static/leaderboard.js"></script>
+</body>
+</html>

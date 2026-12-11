@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Cluster worker for a RESEARCH mini (never install this on the prod box). See docs/CLUSTER.md.
+
+  Install:
+    sudo cp infra/com.matthiessen.worker.plist /Library/LaunchDaemons/
+    sudo launchctl bootstrap system /Library/LaunchDaemons/com.matthiessen.worker.plist
+  Stop gracefully (finishes current jobs):  touch /opt/mtc/engine/state/cluster/STOP
+  Start again:                              rm /opt/mtc/engine/state/cluster/STOP
+
+  No secrets in this file. The worker reads them from /opt/mtc/cluster.env (mode 600, not in git):
+    MTC_CLUSTER_URL=http://<coordinator tailnet name>:8788
+    MTC_CLUSTER_TOKEN=<the shared secret>
+    MTC_ROLE=research
+    MTC_WORKER_ARGS="--reserve-mem-gb 24"     # optional: memory the model server on this mini uses
+  Change UserName to the account that owns the checkout.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.matthiessen.worker</string>
+  <key>UserName</key><string>mtc</string>
+  <key>WorkingDirectory</key><string>/opt/mtc/engine</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>-c</string>
+    <string>set -a; source /opt/mtc/cluster.env; set +a; exec .venv/bin/mtc cluster worker --nice 10 ${MTC_WORKER_ARGS:-}</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <!-- Restart if it crashes; a clean exit after the STOP file is also restarted, and then waits. -->
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>30</integer>
+  <!-- Low priority: background scheduling class, nice 10, throttled disk I/O. -->
+  <key>ProcessType</key><string>Background</string>
+  <key>Nice</key><integer>10</integer>
+  <key>LowPriorityIO</key><true/>
+  <!-- SIGTERM on unload: give running backtests time to finish before launchd kills them. -->
+  <key>ExitTimeOut</key><integer>600</integer>
+  <key>StandardOutPath</key><string>/opt/mtc/engine/state/cluster/worker.out</string>
+  <key>StandardErrorPath</key><string>/opt/mtc/engine/state/cluster/worker.out</string>
+</dict>
+</plist>

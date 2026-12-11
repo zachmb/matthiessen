@@ -80,13 +80,38 @@ def parse_response(text: str) -> dict | None:
             "reason": " ".join(str(d.get("reason", "")).split()[:15])}
 
 
+def endpoint_ask(base_url: str, key: str | None = None, timeout: float = 600):
+    """An ask() bound to one OpenAI-compatible endpoint (e.g. "http://research-2:8080/v1"),
+    instead of whatever MTC_LLM_URL points at. `key` defaults to MTC_LLM_KEY."""
+    import os
+    import urllib.request
+    url = base_url.rstrip("/") + "/chat/completions"
+    if not url.startswith(("http://", "https://")):
+        raise ValueError(f"endpoint must be an http(s) URL, got {base_url!r}")
+
+    def ask(prompt, model="default", system=None, temperature=0.2, max_tokens=1024):
+        msgs = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": prompt}]
+        body = json.dumps({"model": model, "messages": msgs, "temperature": temperature,
+                           "max_tokens": max_tokens}).encode()
+        req = urllib.request.Request(url, data=body, headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {key if key is not None else os.environ.get('MTC_LLM_KEY', '')}"})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read())["choices"][0]["message"]["content"]
+    return ask
+
+
 def score_items(store: SignalStore, kind: str = "news_sentiment", model: str = "default",
                 prompt_version: str = "v1", ask=llm.ask, latency: timedelta = timedelta(minutes=5),
                 workers: int = 4, symbols: list[str] | None = None, since=None,
-                max_items: int | None = None) -> dict:
+                max_items: int | None = None, endpoints: list | None = None) -> dict:
     """Score every unscored (item, symbol). value = sentiment x relevance, stamped at
     publish time + latency. Failures are counted and skipped, never fatal.
-    Returns {"scored", "errors", "pending"}."""
+    Returns {"scored", "errors", "pending"}.
+
+    endpoints: model servers to spread the load over, as base URLs ("http://research-2:8080/v1")
+    or ask()-like callables. Requests go round-robin; if one server fails, the request is tried
+    on the others before it counts as an error. When given, `ask` is not used."""
     if prompt_version not in PROMPTS:
         raise ValueError(f"unknown prompt_version {prompt_version!r}; known: {sorted(PROMPTS)}")
     system, template = PROMPTS[prompt_version]
@@ -101,20 +126,29 @@ def score_items(store: SignalStore, kind: str = "news_sentiment", model: str = "
     if max_items is not None:
         jobs = jobs[:max_items]
 
-    def run(job):
+    asks = [endpoint_ask(e) if isinstance(e, str) else e for e in endpoints] if endpoints else [ask]
+
+    def run(numbered):
+        n, job = numbered
         it, sym = job
         prompt = template.format(symbol=sym, ts=it["ts"].strftime("%Y-%m-%d %H:%M"),
                                  headline=it["headline"][:500], body=(it["body"] or "")[:2000])
-        try:
-            raw = ask(prompt, model=model, system=system, temperature=0.0, max_tokens=200)
-        except Exception as e:               # a dead mini or timeout must not stop the batch
-            return job, None, f"{type(e).__name__}: {e}"
+        raw, err = None, None
+        for k in range(len(asks)):           # start at this job's server, fall over to the rest
+            try:
+                raw = asks[(n + k) % len(asks)](prompt, model=model, system=system, temperature=0.0, max_tokens=200)
+                err = None
+                break
+            except Exception as e:           # a dead mini or timeout must not stop the batch
+                err = f"{type(e).__name__}: {e}"
+        if err is not None:
+            return job, None, err
         parsed = parse_response(raw)
         return job, parsed, None if parsed else f"unparseable: {str(raw)[:120]!r}"
 
     scored, errors, samples = 0, 0, []
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
-        for (it, sym), parsed, err in pool.map(run, jobs):
+        for (it, sym), parsed, err in pool.map(run, enumerate(jobs)):
             if parsed is None:
                 errors += 1
                 if len(samples) < 3:

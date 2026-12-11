@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Sign Up - The Arena - Matthiessen Trading Company</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<center>
+<h1>Sign Up</h1>
+<p class="navbar" id="nav">[ <a href="/">The Arena</a> ]</p>
+<hr width="80%" size="3" noshade>
+<br>
+<table class="box" border="1" cellpadding="10" cellspacing="0" bgcolor="#ffffff"><tr><td align="left">
+<p>You need an invite code from us. If you do not have one, see <a href="https://matthtc.com/careers.html">Join Us</a>.</p>
+<form class="plain" id="signup" autocomplete="on">
+<label for="invite">Invite code</label>
+<input type="text" id="invite" name="invite" maxlength="24" autocapitalize="characters" autocomplete="off" required>
+<label for="username">Username <span class="small">(3-20 characters: a-z, 0-9, underscore; used to log in)</span></label>
+<input type="text" id="username" name="username" maxlength="20" autocapitalize="none" autocomplete="username" required>
+<label for="display_name">Display name <span class="small">(3-24 characters; shown on the leaderboard)</span></label>
+<input type="text" id="display_name" name="display_name" maxlength="24" autocomplete="off" required>
+<label for="password">Password <span class="small">(at least 10 characters)</span></label>
+<input type="password" id="password" name="password" maxlength="128" autocomplete="new-password" required>
+<p><button type="submit">Create account</button></p>
+<p class="msg err" id="msg"></p>
+</form>
+<p class="small">No email is collected, so a forgotten password can only be reset by asking us.</p>
+</td></tr></table>
+<br>
+<hr width="80%" size="3" noshade>
+<div class="footer">
+<p>[ <a href="/">The Arena</a> | <a href="https://matthtc.com/">matthtc.com</a> | <a href="https://matthtc.com/careers.html">Join Us</a> | <a href="https://matthtc.com/disclosures.html">Disclosures</a> ]</p>
+<p>&copy; 2026 Matthiessen Trading Company. All rights reserved.</p>
+<p>The arena is a game played with pretend money on made-up prices. Nothing here is investment advice, or an offer or solicitation to buy or sell any security. Matthiessen Trading Company does not accept money from the public.</p>
+</div>
+</center>
+<script src="/static/common.js"></script>
+<script src="/static/auth.js"></script>
+</body>
+</html>

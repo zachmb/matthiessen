@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Trading - The Arena - Matthiessen Trading Company</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<center>
+<h1>Trading</h1>
+<p class="navbar" id="nav">[ <a href="/">The Arena</a> ]</p>
+<hr width="80%" size="3" noshade>
+<br>
+<table class="box wide" border="1" cellpadding="10" cellspacing="0" bgcolor="#ffffff"><tr><td align="left">
+<h2 id="title">Loading...</h2>
+<p class="clock" id="clock"></p>
+<div id="joinbox" class="hidden">
+<p id="jointext"></p>
+<p><button type="button" id="join">Join this challenge</button></p>
+</div>
+<div id="desk" class="hidden">
+<div class="scroll"><table class="data" id="summary"></table></div>
+<h3>Prices <span class="small">(click a stock to trade it; the index cannot be traded)</span></h3>
+<div class="charts" id="charts"></div>
+<div class="cols">
+<div>
+<h3>Order ticket</h3>
+<form class="plain" id="ticket">
+<table class="ticket" border="1" cellpadding="4" cellspacing="0">
+<tr><th bgcolor="#c0c0c0" align="left"><label for="symbol">Stock</label></th><td><select id="symbol" name="symbol"></select> <span id="last"></span></td></tr>
+<tr><th bgcolor="#c0c0c0" align="left">Side</th><td><label><input type="radio" name="side" value="buy" checked> Buy</label> <label><input type="radio" name="side" value="sell"> Sell / short</label></td></tr>
+<tr><th bgcolor="#c0c0c0" align="left"><label for="qty">Shares</label></th><td><input type="number" id="qty" name="qty" min="1" max="100000" step="1" value="100" required></td></tr>
+<tr><th bgcolor="#c0c0c0" align="left"><label for="type">Type</label></th><td><select id="type" name="type"><option value="market">Market</option><option value="limit">Limit</option></select></td></tr>
+<tr id="limitrow" class="hidden"><th bgcolor="#c0c0c0" align="left"><label for="limit_price">Limit price</label></th><td><input type="number" id="limit_price" name="limit_price" min="0.01" step="0.01"></td></tr>
+<tr><th bgcolor="#c0c0c0" align="left">About</th><td id="estimate">-</td></tr>
+</table>
+<p><button type="submit" id="send">Send order</button></p>
+<p class="msg" id="msg"></p>
+</form>
+<p class="small" id="terms"></p>
+</div>
+<div>
+<h3>Positions</h3>
+<div class="scroll" id="positions"></div>
+<h3>Orders</h3>
+<div class="scroll" id="orders"></div>
+</div>
+</div>
+<h3>Recent fills</h3>
+<div class="scroll" id="fills"></div>
+</div>
+<p><a id="lblink" href="/leaderboard">Leaderboard for this challenge</a></p>
+</td></tr></table>
+<br>
+<hr width="80%" size="3" noshade>
+<div class="footer">
+<p>[ <a href="/">The Arena</a> | <a href="https://matthtc.com/">matthtc.com</a> | <a href="https://matthtc.com/careers.html">Join Us</a> | <a href="https://matthtc.com/disclosures.html">Disclosures</a> ]</p>
+<p>&copy; 2026 Matthiessen Trading Company. All rights reserved.</p>
+<p>The arena is a game played with pretend money on made-up prices. Nothing here is investment advice, or an offer or solicitation to buy or sell any security. Matthiessen Trading Company does not accept money from the public.</p>
+</div>
+</center>
+<script src="/static/common.js"></script>
+<script src="/static/trade.js"></script>
+</body>
+</html>

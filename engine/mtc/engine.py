@@ -51,6 +51,8 @@ class Engine:
             self.ctx[name].params = cfg.params
             self.strats[name].on_start(self.ctx[name])
         self._day: date | None = None
+        self._xs_ts: datetime | None = None                 # timestamp being collected
+        self._xs_bars: dict[str, dict[str, Bar]] = {}       # strategy -> symbol -> bar
         self.reconcile()
 
     def reconcile(self) -> None:
@@ -85,6 +87,7 @@ class Engine:
             last_ts, traded = bar.ts, traded + 1
             if self.mode != "backtest":
                 self.ledger.set_meta("last_ts", last_ts.isoformat())   # long-running paper/live
+        self.flush()
         if last_ts is not None:
             self.ledger.snapshot(last_ts.date(), self.active)
             self.ledger.set_meta("last_ts", last_ts.isoformat())
@@ -98,7 +101,27 @@ class Engine:
             if not symbols or bar.symbol in symbols:
                 self.ctx[name]._record(bar)
 
+    def flush(self) -> None:
+        """Run cross-sectional strategies on the timestamp collected so far. step() calls this
+        when the first bar of a new timestamp arrives; streaming loops call it after each batch."""
+        ts, self._xs_ts = self._xs_ts, None
+        batches, self._xs_bars = self._xs_bars, {}
+        for name, bars in batches.items():
+            if not bars or self.kill.killed(name):
+                continue
+            try:
+                targets = self.strats[name].on_bars(ts, bars, self.ctx[name])
+            except Exception as e:
+                self.kill.kill(name, f"exception: {e!r}")
+                self.ledger.event(name, "error", traceback.format_exc(), ts)
+                self.alerts.send(f"ERROR {name} crashed and was stopped: {e!r}")
+                continue
+            if targets:
+                self.gateway.set_targets(self.active[name], dict(targets), ts)
+
     def step(self, bar: Bar) -> None:
+        if self._xs_ts is not None and bar.ts != self._xs_ts:
+            self.flush()                                         # orders go in before the next bar fills
         d = bar.ts.date()
         if self._day is not None and d != self._day:
             self.ledger.snapshot(self._day, self.active)        # close out yesterday's equity
@@ -120,6 +143,10 @@ class Engine:
                 continue
             ctx = self.ctx[name]
             ctx._record(bar)
+            if strat.cross_sectional:
+                self._xs_bars.setdefault(name, {})[bar.symbol] = bar
+                self._xs_ts = bar.ts
+                continue
             if self.kill.killed(name):
                 continue
             try:

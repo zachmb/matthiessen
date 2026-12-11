@@ -1,0 +1,67 @@
+# Inventory of the research minis and the models they serve. This file is the source of truth:
+#   python3 infra/llm/gen_litellm.py        writes infra/llm/litellm.yaml (the router config)
+#   python3 infra/llm/healthcheck.py        checks every server listed here
+# Hostnames are Tailscale names. No keys or passwords belong in this file.
+
+[router]
+host = "research-1"          # the mini that runs LiteLLM; members use http://research-1:4000/v1
+port = 4000
+timeout = 600                # seconds; big local models are slow
+retries = 2
+# If every server for a model is down or busy, try these instead (left to right).
+fallbacks = { big = ["default"], default = ["fast"], coder = ["default"] }
+
+# Model aliases: the names members ask for. Change the right-hand sides to swap models;
+# nothing else in the repo names a specific model.
+#   mlx / ollama : the model id for that server
+#   memory_gb    : memory the model needs loaded (4-bit weights + working room); the generator
+#                  refuses to place models on a mini that cannot hold them all at once
+[models.fast]
+mlx = "mlx-community/Qwen2.5-7B-Instruct-4bit"
+ollama = "qwen2.5:7b"
+memory_gb = 7
+
+[models.default]
+mlx = "mlx-community/Qwen2.5-32B-Instruct-4bit"
+ollama = "qwen2.5:32b"
+memory_gb = 24
+
+[models.coder]
+mlx = "mlx-community/Qwen2.5-Coder-32B-Instruct-4bit"
+ollama = "qwen2.5-coder:32b"
+memory_gb = 24
+
+[models.big]
+mlx = "mlx-community/Llama-3.3-70B-Instruct-4bit"
+ollama = "llama3.3:70b"
+memory_gb = 48
+
+# One block per mini.
+#   backend : "mlx" (mlx_lm.server, one process and port per model: 8080, 8081, ...)
+#             "ollama" (one process on 11434 serves every model it has pulled)
+#   models  : aliases from above, in port order
+#   reserve_gb : memory kept free for macOS and members' own work (default 8)
+# The same alias on several minis is load-balanced by the router.
+[[machines]]
+host = "research-1"
+memory_gb = 64
+backend = "mlx"
+models = ["default", "fast"]
+
+[[machines]]
+host = "research-2"
+memory_gb = 64
+backend = "mlx"
+models = ["big"]
+
+[[machines]]
+host = "research-3"
+memory_gb = 64
+backend = "mlx"
+models = ["default", "coder"]
+
+[[machines]]
+host = "research-4"
+memory_gb = 64
+backend = "ollama"
+models = ["default", "fast"]

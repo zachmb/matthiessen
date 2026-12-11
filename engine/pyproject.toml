@@ -7,6 +7,7 @@ dependencies = []
 
 [project.optional-dependencies]
 data = ["duckdb>=1.0"]
+research = ["numpy>=1.26"]
 
 [project.scripts]
 mtc = "mtc.cli:main"

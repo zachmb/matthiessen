@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Keeps one local model server running on a research mini (starts at boot, restarts if it dies).
+     MLX by default; for Ollama change serve-mlx.sh to serve-ollama.sh.
+     Model and port come from /opt/mtc/llm.env (LLM_MODEL, LLM_PORT), or set them below.
+     A second model on the same mini: copy this file, change the Label (…llm-server-2), and
+     set LLM_MODEL / LLM_PORT (8081) in EnvironmentVariables.
+       sudo cp infra/llm/com.matthiessen.llm-server.plist /Library/LaunchDaemons/
+       sudo launchctl bootstrap system /Library/LaunchDaemons/com.matthiessen.llm-server.plist
+     UserName must be an account that exists on the mini; the model cache lives in its home. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.matthiessen.llm-server</string>
+  <key>ProgramArguments</key>
+  <array><string>/bin/bash</string><string>/opt/mtc/infra/llm/serve-mlx.sh</string></array>
+  <key>UserName</key><string>mtc</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>HOME</key><string>/Users/mtc</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>30</integer>
+  <key>StandardOutPath</key><string>/opt/mtc/logs/llm-server.log</string>
+  <key>StandardErrorPath</key><string>/opt/mtc/logs/llm-server.log</string>
+</dict>
+</plist>

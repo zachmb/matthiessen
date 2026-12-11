@@ -64,6 +64,9 @@ class Strategy:
     """Subclass this. Set `symbols` and implement `on_bar`."""
 
     symbols: list[str] = []
+    # Cross-sectional strategies (rank a universe, trade a basket) set this to True and implement
+    # on_bars instead of on_bar: the engine calls it once per timestamp with every bar at that time.
+    cross_sectional: bool = False
 
     def __init__(self, name: str, params: Mapping | None = None):
         self.name = name
@@ -74,4 +77,9 @@ class Strategy:
 
     def on_bar(self, bar: Bar, ctx: Context) -> Mapping[str, float] | None:
         """Return {symbol: target_position}. Return None (or omit a symbol) to leave it unchanged."""
+        raise NotImplementedError
+
+    def on_bars(self, ts, bars: Mapping[str, Bar], ctx: Context) -> Mapping[str, float] | None:
+        """Cross-sectional hook: `bars` maps symbol -> bar for every symbol that traded at `ts`.
+        Called after all of them are recorded, so ctx.history works for every symbol."""
         raise NotImplementedError

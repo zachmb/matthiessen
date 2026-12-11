@@ -34,16 +34,14 @@ mlx_lm.server --model mlx-community/Qwen2.5-32B-Instruct-4bit --host 0.0.0.0 --p
 ```
 
 Pick models to fit each machine's memory (see https://matthtc.com/compute.html for the math).
-LiteLLM on one machine puts them behind a single OpenAI-compatible endpoint with a key per
-member, so usage is tracked per person:
+LiteLLM on one machine puts them behind a single OpenAI-compatible endpoint. List the machines
+in `infra/llm/machines.toml`, generate the router config with `infra/llm/gen_litellm.py`, and
+start it with `infra/llm/run-router.sh`. `infra/llm/healthcheck.py` measures each host.
+Per-member keys need LiteLLM's database (`DATABASE_URL`); without it everyone shares the master
+key. Full guide: `docs/LOCAL-AI.md`.
 
-```sh
-pip install 'litellm[proxy]'
-litellm --config infra/litellm.yaml --port 4000
-```
-
-Members then use `MTC_LLM_URL=http://<host>:4000/v1` and their own `MTC_LLM_KEY` (see
-`engine/mtc/llm.py`).
+Members then use `MTC_LLM_URL=http://<host>:4000/v1` (or `MTC_LLM_URLS` for several, with
+failover) and `MTC_LLM_KEY` (see `engine/mtc/llm.py`).
 
 ## 4. Prod box
 
@@ -70,3 +68,10 @@ sudo launchctl bootstrap system /Library/LaunchDaemons/com.matthiessen.daily.pli
 Back up `engine/state/` (the ledgers) every day to a second machine. That's the firm's books.
 
 Set the prod mini to restart automatically after a power failure (System Settings → Energy).
+
+## Roles and ports
+
+- Set `MTC_ROLE=prod` in `/opt/mtc/env` on the trading box. Cluster workers refuse to run there.
+- Research minis: cluster coordinator on 8788 (`docs/CLUSTER.md`), LLM router on 4000 and model
+  servers on 11434 (Ollama) / 8080-8089 (mlx-lm) (`docs/LOCAL-AI.md`). The ACL lets research minis reach
+  each other on these ports and members reach the coordinator, the router and SSH.

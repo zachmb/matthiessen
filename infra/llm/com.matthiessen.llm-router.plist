@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Keeps the LiteLLM router running on ONE research mini (port 4000).
+     The master key is read from /opt/mtc/llm.env by run-router.sh; it is not in this file.
+       sudo cp infra/llm/com.matthiessen.llm-router.plist /Library/LaunchDaemons/
+       sudo launchctl bootstrap system /Library/LaunchDaemons/com.matthiessen.llm-router.plist
+     After changing machines.toml: python3 infra/llm/gen_litellm.py, then
+       sudo launchctl kickstart -k system/com.matthiessen.llm-router -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.matthiessen.llm-router</string>
+  <key>ProgramArguments</key>
+  <array><string>/bin/bash</string><string>/opt/mtc/infra/llm/run-router.sh</string></array>
+  <key>UserName</key><string>mtc</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>HOME</key><string>/Users/mtc</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>30</integer>
+  <key>StandardOutPath</key><string>/opt/mtc/logs/llm-router.log</string>
+  <key>StandardErrorPath</key><string>/opt/mtc/logs/llm-router.log</string>
+</dict>
+</plist>

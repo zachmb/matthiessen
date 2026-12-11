@@ -118,11 +118,19 @@ def align(results: list[tuple[list[str], list[float]]]) -> tuple[list[str], list
 
 def sweep(config_path: str, name: str, grid: dict, data_dir: str, start: str | None = None,
           end: str | None = None, workers: int | None = None,
-          state_dir: str | Path | None = None) -> SweepResult:
+          state_dir: str | Path | None = None, backend=None) -> SweepResult:
+    """backend: optional callable that runs the trials somewhere else (e.g. the cluster, see
+    mtc.cluster.jobs.ClusterBackend). It gets the list of run_trial argument tuples
+    (config_path, name, params, data_dir, start, end) and returns one (dates, daily P&L) per
+    tuple, in order. Default: local processes."""
     trials = combos(grid)
     jobs = [(str(config_path), name, t, str(data_dir), start, end) for t in trials]
     workers = workers or os.cpu_count() or 1
-    if workers <= 1 or len(jobs) == 1:
+    if backend is not None:
+        results = [(list(d), list(p)) for d, p in backend(jobs)]
+        if len(results) != len(jobs):
+            raise RuntimeError(f"backend returned {len(results)} results for {len(jobs)} trials")
+    elif workers <= 1 or len(jobs) == 1:
         results = [_run_packed(j) for j in jobs]
     else:
         with ProcessPoolExecutor(max_workers=min(workers, len(jobs))) as ex:

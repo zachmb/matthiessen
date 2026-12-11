@@ -277,7 +277,15 @@ equal-weight benchmark has the same bias, so excess returns are less affected, b
    switch on 2020-03-09 and froze the book; `config.load` now warns about that setting.
    A rolling SPY+IWM beta overlay (betas from the trailing year only) cut volatility to 5.6%
    but return to 2.4%/yr (Sharpe 0.43): rejected, the single IWM hedge stays.
-9. Paper, live: not yet.
+9. Timing check: the backtest reads EPS from XBRL (in the 10-Q) but stamps it at the 8-K press
+   release, which is right only if live trading reads the press release itself. Re-stamped at
+   the 10-Q/10-K acceptance time instead (`sue_10q`, 123k events), long minus benchmark net is
+   +2.2%/yr, Sharpe 0.51, t 2.1, against +3.0%/yr, Sharpe 0.71 at the press release. Most of
+   the drift survives the wait, but about a third of the edge is in the days between release and
+   10-Q, so live trading extracts EPS from the 8-K exhibit (`mtc edgar-live`). On 300 historical releases
+   (held-out half) it answers 87% of directly reported quarters and is right on 97% of answers;
+   derived Q4s are rougher. Unanswered releases simply aren't traded.
+10. Paper, live: not yet.
 
 **Decision (2026-12-11, updated).** Ready for an Alpaca paper run of `config/pead.toml`; not for
 real money. Full-sample evidence now clears the deflated-Sharpe bar narrowly, but the last four

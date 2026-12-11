@@ -247,3 +247,126 @@ few `insider_buy` values above $1bn are typos); code `P` includes private purcha
 directors' monthly purchase plans, so some small banks and utilities fire `insider_cluster`
 many times a year; SEC's ticker list has only today's companies, so delisted issuers are
 mapped by the symbol on the form or not at all.
+
+## Live EPS from the press release
+
+The backtest's `sue` takes EPS from XBRL in the 10-Q/10-K, which is filed after the earnings
+release (often days later). Live, the number has to come from the release itself: Exhibit 99.1
+of the item-2.02 8-K. Code: `mtc/edgar/press.py` (find and read the exhibit, extract EPS, the
+ground-truth harness), `mtc/edgar/live.py` (feed, SUE, signals), `mtc/commands/edgar_live.py`,
+tests in `tests/test_press.py`.
+
+    mtc edgar-live --symbols-file tickers.txt --signals-db PATH [--once] [--every 60] [--llm]
+                   [--since "2026-12-10 16:00"] [--lookback-hours 24] [--latency-min 5]
+                   [--min-confidence medium] [--dry-run]
+    mtc edgar-press-eval --n 300 [--llm] [--half dev|holdout|both] [--no-anchor] [--save-json F]
+
+**Where new filings come from.** EDGAR's latest-filings Atom feed,
+`browse-edgar?action=getcurrent&type=8-K&output=atom` (100 entries a page, newest first, paged
+with `start=`). One request covers every filer and each entry has the form, CIK, accession
+number, item list and acceptance time (`<updated>`, with a UTC offset; converted to naive
+Eastern). The daily index was not used: it has no item numbers and is complete only after the
+day ends. The feed is refetched on every poll (`max_age=0`), never served from the cache.
+Only form `8-K` with item 2.02 counts (not 8-K/A), as in `match_announcements`. The feed
+holds only the last few days; after a longer outage run `edgar-sue` to backfill from XBRL.
+
+**The exhibit.** `index.json` of the filing lists files and sizes but not document types, so
+`<accession>-index-headers.html` (the SGML `<TYPE>`/`<FILENAME>` pairs) picks the document:
+EX-99.1, else the first EX-99.x described as a release, else the first EX-99.x. Three requests
+per release, all cached. `html_to_text` (stdlib `html.parser`) writes one line per table row
+with the non-empty cells joined by ` | `, glues `$`, `)` and `%` cells back onto their number,
+drops footnote superscripts, and puts a blank line around each table.
+
+**Regex extractor** (`extract_eps_regex`), no model needed:
+
+- Table rows labelled diluted EPS ("Diluted earnings per share", "Net loss per share, basic
+  and diluted", or a bare "Diluted" under a per-share heading, never under a share-count
+  heading). The current quarter is the column the header rows say: the three-month / 13-week
+  group, newest date; column 1 when there are no headers. Tables with only annual or
+  year-to-date columns give nothing. Rows labelled adjusted / non-GAAP / core / FFO are
+  skipped; rows inside a reconciliation or non-GAAP table are used only when nothing better
+  exists; "from continuing operations" loses to the total.
+- Sentences: "$0.45 per diluted share", "diluted EPS of $(0.12)", "loss of 12 cents per
+  share" (negative when the nearest earnings word is "loss"). Skipped: adjusted figures,
+  amounts after "compared to", full-year / year-to-date sentences, guidance and ranges,
+  dividends, offering prices, per-share charges, basic EPS.
+- `prior_year_eps` (the year-ago quarter from XBRL, on today's share basis): a row that also
+  shows that number is "anchored", which confirms the row without needing a sentence.
+
+**The decision** (`extract_eps`): table and sentence agree, or an anchored row → `high`.
+One clean source → `medium`. Conflicting evidence → `low`, which is not an answer. Nothing is
+returned below `--min-confidence` (default medium).
+
+**LLM path** (`--llm`, endpoints from `MTC_LLM_URL(S)`/`MTC_LLM_KEY`, `mtc.llm.ask_json` at
+temperature 0, so answers are cached). The model is asked only when the regex is not `high`.
+It gets the opening of the release plus every per-share line with its column headers (about
+14k characters) and must return `{"gaap_diluted_eps_current_quarter", "period_end",
+"is_gaap", "quote"}`. The answer is rejected unless the quote is a real substring of the
+release, the number is in the quote with a sign that fits it (parentheses or "loss"), the
+quote is not about an adjusted figure, and `is_gaap` is true. Then: agrees with the regex →
+`high`; picks one of the regex's conflicting candidates → `medium`; regex found nothing →
+`medium` (`llm`); disagrees → no signal, logged. A model failure leaves the regex result.
+
+**Live SUE.** `live_event` appends the new quarter (EPS from the release, "filed" on the 8-K
+date) to the history from `quarterly_eps(companyfacts)` and calls `earnings.compute_sue`, so
+the lag-4 rule, 8-quarter window, minimum history and split rescaling are the backtest's own
+code; a test checks equality with `compute_sue` given the same EPS. History is the quarters
+filed strictly before the release day. The quarter's end date is the date read from the
+release when it is within 20 days of the expected one, else one year after the year-ago
+quarter's end. A release is skipped when it is not within 100 days after that date.
+
+**Signals written**, both model `live`, prompt_version `v1`, `ts` = acceptance + latency (or
+the time it was found, if later):
+
+| kind | item id | why |
+|---|---|---|
+| `sue_live` | `sue_live:<cik>:<period_end>` | the live series on its own, for comparing with `sue` |
+| `sue` | `sue:<cik>:<period_end>` | `strategies/pead.py` reads kind `sue` and needs no change |
+
+The `sue` row uses the item id `write_sue` uses, so when `edgar-sue` later writes the XBRL row
+(model `edgar`) the store serves one signal per quarter, the newer XBRL one;
+`SignalStore(model="edgar")` sees only backtest rows and `model="live"` only live ones. The
+first release of a quarter wins and an existing row for the quarter is never overwritten.
+Meta adds `accession`, `eps_source`, `confidence`, `method`, `snippet`, `llm_value`.
+
+**Measured** (`mtc edgar-press-eval --n 300`, seed 7, quarters from 2018, one random 2.02
+release per company, 2026-12-11; regex only, with the prior-year anchor). The sample is split
+by a hash of the accession number; the regex was tuned on the dev half only and the held-out
+half was run once at the end. Correct = within $0.005 of XBRL diluted EPS, sign included.
+
+| | dev (159) | held-out (141) |
+|---|---|---|
+| quarters XBRL reports directly: coverage | 115/135 = 85.2% | 95/109 = 87.2% |
+| accuracy of those answers | 114/115 = 99.1% | 92/95 = 96.8% |
+| confidence high | 102/103 | 82/83 |
+| confidence medium | 12/12 | 10/12 |
+| derived Q4: coverage | 16/24 | 27/31 |
+| derived Q4: strict / within 5 cents | 3/16 / 75% | 13/27 / 89% |
+| all rows: coverage, accuracy | 82.4%, 89.3% | 87.1%, 86.1% |
+| without the anchor (`--no-anchor`), reported quarters | 79.3%, 98.1% | 84.5%, 96.8% |
+
+The LLM path could not be measured here (no model server reachable); run the same command
+with `--llm` on a mini. A replay of the live feed of 2026-12-09/10 (41 releases in the
+5,624-symbol list): 34 produced an EPS and SUE; of the 21 whose 10-Q was already in XBRL, 19
+matched, both misses being derived Q4s.
+
+What goes wrong:
+
+- **Derived Q4 is not a clean truth.** XBRL's Q4 = FY − Q1 − Q2 − Q3 differs from the Q4 EPS
+  the release prints by a cent or more in over half the cases (share counts change during the
+  year). The release is usually the right one, so the backtest's Q4 SUE and the live one
+  differ slightly.
+- **No answer (13–18%)**: mostly releases with no income statement or no EPS at all (small
+  biotech and mining companies, the wrong 2.02 8-K matched), then conflicting tables.
+- **Wrong (1–3% of answers on reported quarters)**: a full-year number in a headline with no
+  "full year" in the sentence; column order the headers did not reveal (year-to-date first);
+  flattened tables read as prose; EPS per ADS or restated by a later reverse split (the XBRL
+  number is then on another share basis); real one-cent differences between release and 10-Q.
+- **Splits.** A split first reported in this very quarter is not in the XBRL history yet.
+  When the release's EPS row shows last year's number at a clean split multiple of the one on
+  file, the release is skipped ("possible split, wait for the 10-Q"). A release with no
+  comparative column cannot be checked that way.
+- **52/53-week filers**: the period end read from the release can be a day off XBRL's, so the
+  live and XBRL `sue` rows get different item ids and both stay in the store.
+- A company that pre-announces with a 2.02 8-K carrying a GAAP EPS gets its signal then; the
+  backtest stamps the last 2.02 8-K instead.

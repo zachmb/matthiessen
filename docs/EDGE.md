@@ -756,7 +756,7 @@ is absent. Deflated Sharpe of the best cell counting all 28: 0.98.
 Reading: the surprise carries real information, and the result is a broad plateau rather than a
 lucky spike. What still isn't settled is size after costs and survivorship.
 
-## Earnings-announcement premium   status: pre-registered 2026-12-11
+## Earnings-announcement premium   status: dead after costs (pre-registered and run 2026-12-11)
 
 **Claim.** Stocks earn abnormal returns in the days around their scheduled earnings
 announcement (Frazzini & Lamont 2008; Barber, De George, Lehavy & Trueman 2013), and the date
@@ -774,3 +774,10 @@ predicted announcement beats the equal-weight universe after costs.
   "long - benchmark (net)" of the calendar-time portfolio (one random half of events) and the
   pooled mean abnormal return at 1, 3, 5 and 7 days.
 - Pass: long minus benchmark net Sharpe >= 0.5 and t >= 2. Trials: 1 (new family).
+
+**Result (run once as registered).** 91,298 predicted announcements measured. The premium is
+there gross: +0.18% abnormal over the 7-day window, positive at every horizon in both random
+halves (+0.02% at 1 day, +0.07% at 3, +0.09% at 5). But the book turns over 38 times a year and
+a round trip costs more than the premium. Long minus benchmark net: -11.8%/yr, Sharpe -0.87,
+t -3.2. Fails. The premium only pays for a holder who is in the stock anyway, which is the
+PEAD book's case: it explains part of PEAD's placebo baseline, not a separate trade.

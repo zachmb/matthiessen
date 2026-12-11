@@ -1,0 +1,30 @@
+# Which strategies exist, what stage each is in, and how much risk each may take.
+#
+# Stages: backtest -> paper -> live. Moving a strategy to a later stage, raising its limits
+# or setting a profit share is done by editing this file in a pull request that a founder
+# approves (see .github/CODEOWNERS). `mtc review NAME` prints the promotion checklist.
+#
+# Real strategies belong in a private repo. These two are toy examples.
+
+[firm]
+firm_daily_loss_limit = 2000.0   # dollars across all strategies; breaching it turns on the kill switch
+fee_bps = 1.0                    # paper fill fees, basis points of notional
+fee_per_share = 0.0
+slippage_bps = 2.0               # paper fills are this much worse than the bar's open
+
+[strategy.ou-reversion-example]
+path = "strategies.examples.ou_reversion:OUReversion"
+owner = "zachmb"
+stage = "paper"
+symbols = ["AAA", "CCC"]
+profit_share = 0.0
+params = { lookback = 20, entry_z = 1.0, size = 50 }
+limits = { max_position = 50, max_order_qty = 50, max_gross = 15000, daily_loss_limit = 400 }
+
+[strategy.momentum-example]
+path = "strategies.examples.momentum:Momentum"
+owner = "zachmb"
+stage = "backtest"
+symbols = ["BBB"]
+params = { fast = 10, slow = 50, size = 30 }
+limits = { max_position = 30, max_order_qty = 30, max_gross = 10000, daily_loss_limit = 300 }

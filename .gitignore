@@ -1,0 +1,23 @@
+# secrets and real books never go in this repo
+.env
+env
+*.key
+engine/state/
+*.db
+*.db-journal
+
+# generated sample data (mtc synth)
+engine/data/
+
+# python
+__pycache__/
+*.pyc
+*.egg-info/
+.venv/
+build/
+
+# vercel link (project ids)
+.vercel
+site/.vercel
+
+.DS_Store

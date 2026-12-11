@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Research - Matthiessen Trading Company</title>
+<style>
+body { background: #fff; color: #000; font-family: "Times New Roman", Times, serif; margin: 20px; }
+h1 { font-size: 36px; }
+a:link { color: #0000ee; } a:visited { color: #551a8b; }
+img { border: 2px solid #000; }
+td { padding: 4px; }
+pre { font-size: 14px; }
+.small { font-size: 12px; }
+@media (max-width: 760px) {
+  body { margin: 10px; }
+  h1 { font-size: 26px; }
+  table[width], table[width] > tbody, table[width] > tbody > tr, table[width] > tbody > tr > td { display: block; width: auto; max-width: 100%; box-sizing: border-box; }
+  td { padding: 6px; }
+  pre { font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  tt, code { overflow-wrap: anywhere; }
+  table table { display: block; overflow-x: auto; max-width: 100%; }
+  ul { padding-left: 20px; }
+  li { padding: 4px 0; }
+}
+</style>
+<!--mtc:head-->
+<meta name="description" content="A quant trading firm at UIUC that trades real money.">
+<link rel="icon" href="/favicon.ico" sizes="32x32">
+<link rel="icon" type="image/png" href="/favicon.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="canonical" href="https://matthtc.com/research.html">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Matthiessen Trading Company">
+<meta property="og:title" content="Research - Matthiessen Trading Company">
+<meta property="og:description" content="A quant trading firm at UIUC that trades real money.">
+<meta property="og:url" content="https://matthtc.com/research.html">
+<meta property="og:image" content="https://matthtc.com/img/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#ffffff">
+<style>
+.navbar { font-size: 16px; margin: 0 0 6px; }
+.footer { font-size: 12px; max-width: 680px; margin: 0 auto; }
+.footer p { margin: 6px 0; }
+.eq { overflow-x: auto; overflow-y: hidden; margin: 8px 0; }
+.katex { font-size: 1.08em; }
+.katex-display { margin: 6px 0; }
+@media (max-width: 760px) {
+  .small, .footer { font-size: 14px; }
+  .navbar { line-height: 1.2; margin: 4px 0 10px; }
+  .navbar a, .footer a { display: inline-block; padding: 7px 3px; }
+  .footer p { margin: 2px 0; }
+  .eq { margin: 4px 0; }
+}
+</style>
+<!--/mtc:head-->
+</head>
+<body>
+<center>
+<h1>Research</h1>
+<!--mtc:nav-->
+<p class="navbar">[ <a href="index.html">Home</a> | <a href="about.html">Who We Are</a> | <a href="research.html">Research</a> | <a href="puzzles.html">Puzzles</a> | <a href="careers.html">Join Us</a> | <a href="contact.html">Contact</a> ]</p>
+<!--/mtc:nav-->
+<hr width="80%" size="3" noshade>
+<br>
+<table width="680" border="1" cellpadding="10" cellspacing="0" bgcolor="#ffffff"><tr><td align="left">
+<p>Reference notes on the mathematics of trading: 12 topics, each a short page of definitions, formulas and worked results. Every topic also has a pin on the <a href="index.html#research">map of Matthiessen State Park</a> on the home page.</p>
+<p><b>Contents</b></p><ol><li><a href="#foundations">Foundations</a></li><li><a href="#derivatives">Derivatives and volatility</a></li><li><a href="#market">Market microstructure and trading</a></li><li><a href="#signals">Signals and portfolios</a></li><li><a href="#computing">Computing</a></li><li><a href="#order">Suggested reading order</a></li><li><a href="#refs">References</a></li></ol>
+<hr noshade><p><a name="foundations"></a><font size="4"><b>Foundations</b></font><br><i>The probability, stochastic calculus and statistics that everything else is built on.</i></p>
+<table border="1" cellpadding="6" cellspacing="0" style="width:100%">
+<tr><th align="left" bgcolor="#c0c0c0"><a href="probability.html">Probability</a> <span class="small">&middot; <a href="index.html#probability">Bluff Trail</a> on the map</span></th></tr>
+<tr><td>Classic interview-style problems with full answers: expected waiting times, ruin probabilities, stopping-time arguments and bet sizing.<br><span class="small">Sections: Coin patterns &middot; Gambler's ruin &middot; Optional stopping &middot; Coupon collector &middot; A market on dice &middot; The Kelly bet</span></td></tr>
+<tr><th align="left" bgcolor="#c0c0c0"><a href="stochastic-calculus.html">Stochastic Calculus</a> <span class="small">&middot; <a href="index.html#stochastic-calculus">Devil's Paint Box</a> on the map</span></th></tr>
+<tr><td>The continuous-time toolkit behind derivative pricing: Brownian motion, Ito calculus, changes of measure and the link between expectations and PDEs.<br><span class="small">Sections: Brownian motion &middot; Ito's lemma &middot; Geometric Brownian motion &middot; Change of measure (Girsanov) &middot; Feynman&ndash;Kac &middot; Reflection principle</span></td></tr>
+<tr><th align="left" bgcolor="#c0c0c0"><a href="statistics.html">Statistics &amp; Overfitting</a> <span class="small">&middot; <a href="index.html#statistics">Matthiessen Dells Nature Preserve</a> on the map</span></th></tr>
+<tr><td>How to fit models to noisy financial data without fooling yourself: regularization, leakage-free validation and corrections for trying many ideas.<br><span class="small">Sections: Regularized regression &middot; Purged, embargoed cross-validation &middot; Multiple testing &middot; Deflated Sharpe ratio &middot; Information coefficient &middot; Log loss</span></td></tr>
+</table>
+<hr noshade><p><a name="derivatives"></a><font size="4"><b>Derivatives and volatility</b></font><br><i>Pricing options, and measuring and modeling the volatility that drives their value.</i></p>
+<table border="1" cellpadding="6" cellspacing="0" style="width:100%">
+<tr><th align="left" bgcolor="#c0c0c0"><a href="options.html">Options Pricing</a> <span class="small">&middot; <a href="index.html#options">Lower Dells waterfall</a> on the map</span></th></tr>
+<tr><td>Black&ndash;Scholes from the hedging argument to the closed form, the Greeks, where option P&amp;L really comes from, and how to back out implied volatility.<br><span class="small">Sections: Black&ndash;Scholes PDE &middot; Closed form (European call) &middot; The Greeks &middot; Gamma vs. theta &middot; Implied volatility</span></td></tr>
+<tr><th align="left" bgcolor="#c0c0c0"><a href="volatility.html">Volatility</a> <span class="small">&middot; <a href="index.html#volatility">Cascade Falls</a> on the map</span></th></tr>
+<tr><td>Estimating volatility from price ranges, forecasting it with GARCH, modeling it as a random process, and trading it through variance swaps.<br><span class="small">Sections: Range estimators &middot; GARCH(1,1) &middot; Stochastic volatility (Heston) &middot; Variance swaps &middot; The volatility risk premium</span></td></tr>
+</table>
+<hr noshade><p><a name="market"></a><font size="4"><b>Market microstructure and trading</b></font><br><i>How prices form in an order book, how liquidity providers set quotes, and how large orders get executed.</i></p>
+<table border="1" cellpadding="6" cellspacing="0" style="width:100%">
+<tr><th align="left" bgcolor="#c0c0c0"><a href="microstructure.html">Market Microstructure</a> <span class="small">&middot; <a href="index.html#microstructure">The Fort</a> on the map</span></th></tr>
+<tr><td>Reading the limit order book: imbalance as a short-term signal, better estimates of fair price, and what the bid&ndash;ask spread is paying for.<br><span class="small">Sections: Book imbalance &middot; Weighted mid &middot; Roll's implied spread &middot; Decomposing the spread &middot; Queue position</span></td></tr>
+<tr><th align="left" bgcolor="#c0c0c0"><a href="market-making.html">Market Making</a> <span class="small">&middot; <a href="index.html#market-making">Dells Area</a> on the map</span></th></tr>
+<tr><td>The classic models of a liquidity provider: inventory risk, adverse selection against informed traders, and price impact.<br><span class="small">Sections: Avellaneda&ndash;Stoikov &middot; Glosten&ndash;Milgrom &middot; Kyle &middot; Square-root impact</span></td></tr>
+<tr><th align="left" bgcolor="#c0c0c0"><a href="execution.html">Optimal Execution</a> <span class="small">&middot; <a href="index.html#execution">Bluff Trail bridge</a> on the map</span></th></tr>
+<tr><td>Trading a large order at the lowest expected cost: measuring slippage, trading off impact against risk, and deciding when to cross the spread.<br><span class="small">Sections: Implementation shortfall &middot; Almgren&ndash;Chriss &middot; Square-root law &middot; Participation and VWAP &middot; When to cross the spread</span></td></tr>
+</table>
+<hr noshade><p><a name="signals"></a><font size="4"><b>Signals and portfolios</b></font><br><i>Turning forecasts into positions, and many positions into one portfolio.</i></p>
+<table border="1" cellpadding="6" cellspacing="0" style="width:100%">
+<tr><th align="left" bgcolor="#c0c0c0"><a href="stat-arb.html">Statistical Arbitrage</a> <span class="small">&middot; <a href="index.html#stat-arb">Cedar Point</a> on the map</span></th></tr>
+<tr><td>Mean-reverting spreads modeled as an Ornstein&ndash;Uhlenbeck process: fitting it, sizing the bet, and checking whether the edge is real.<br><span class="small">Sections: The Ornstein&ndash;Uhlenbeck process &middot; Exact AR(1) fit &middot; Kelly sizing &middot; Sharpe ratio uncertainty</span></td></tr>
+<tr><th align="left" bgcolor="#c0c0c0"><a href="portfolio.html">Portfolio Construction</a> <span class="small">&middot; <a href="index.html#portfolio">Matthiessen Lake</a> on the map</span></th></tr>
+<tr><td>Combining assets and signals: mean&ndash;variance optimization, stable covariance estimates, risk parity, and the limits of diversification.<br><span class="small">Sections: Mean&ndash;variance (Markowitz) &middot; Shrinkage (Ledoit&ndash;Wolf) &middot; Risk parity &middot; Diversification limit &middot; The fundamental law (Grinold)</span></td></tr>
+</table>
+<hr noshade><p><a name="computing"></a><font size="4"><b>Computing</b></font><br><i>The numerical and hardware side.</i></p>
+<table border="1" cellpadding="6" cellspacing="0" style="width:100%">
+<tr><th align="left" bgcolor="#c0c0c0"><a href="compute.html">Compute: Mac minis &amp; Local AI</a> <span class="small">&middot; <a href="index.html#compute">Bluff Trail bridge (east)</a> on the map</span></th></tr>
+<tr><td>Back-of-the-envelope math for running language models on Apple Mac minis: speed limits, memory, quantization, and when local beats hosted.<br><span class="small">Sections: Decode speed and memory bandwidth &middot; Prefill and compute &middot; KV cache &middot; Quantization error &middot; Splitting a model across machines &middot; Local vs. hosted</span></td></tr>
+<tr><th align="left" bgcolor="#c0c0c0"><a href="fluid-dynamics.html">Fluid Dynamics</a> <span class="small">&middot; <a href="index.html#fluid-dynamics">Lake Falls</a> on the map</span></th></tr>
+<tr><td>Simulating incompressible flow in real time: the Navier&ndash;Stokes equations and the stable-fluids method used in graphics.<br><span class="small">Sections: 2D incompressible Navier&ndash;Stokes &middot; Stable fluids (semi-Lagrangian step) &middot; Vorticity confinement &middot; Parameters</span></td></tr>
+</table>
+<hr noshade><p><a name="order"></a><font size="4"><b>Suggested reading order</b></font></p><ol>
+<li><a href="probability.html">Probability</a>, then <a href="statistics.html">Statistics &amp; Overfitting</a>: the habits of mind for everything else.</li>
+<li><a href="stochastic-calculus.html">Stochastic Calculus</a>, then <a href="options.html">Options Pricing</a> and <a href="volatility.html">Volatility</a>.</li>
+<li><a href="microstructure.html">Market Microstructure</a>, then <a href="market-making.html">Market Making</a> and <a href="execution.html">Optimal Execution</a>.</li>
+<li><a href="stat-arb.html">Statistical Arbitrage</a>, then <a href="portfolio.html">Portfolio Construction</a>.</li>
+<li><a href="compute.html">Compute</a> and <a href="fluid-dynamics.html">Fluid Dynamics</a> stand on their own.</li>
+</ol>
+<hr noshade><p><a name="refs"></a><font size="4"><b>References</b></font></p>
+<p><b>Probability and stochastic calculus</b></p><ul><li>J. L. Kelly Jr., &ldquo;A New Interpretation of Information Rate,&rdquo; <i>Bell System Technical Journal</i> 35 (1956).</li><li>K. It&ocirc;, &ldquo;Stochastic Integral,&rdquo; <i>Proceedings of the Imperial Academy</i> 20 (1944).</li><li>I. V. Girsanov, &ldquo;On Transforming a Certain Class of Stochastic Processes by Absolutely Continuous Substitution of Measures,&rdquo; <i>Theory of Probability and Its Applications</i> 5 (1960).</li><li>S. Shreve, <i>Stochastic Calculus for Finance II: Continuous-Time Models</i>, Springer (2004).</li></ul>
+<p><b>Statistics</b></p><ul><li>A. E. Hoerl and R. W. Kennard, &ldquo;Ridge Regression: Biased Estimation for Nonorthogonal Problems,&rdquo; <i>Technometrics</i> 12 (1970).</li><li>R. Tibshirani, &ldquo;Regression Shrinkage and Selection via the Lasso,&rdquo; <i>Journal of the Royal Statistical Society B</i> 58 (1996).</li><li>A. W. Lo, &ldquo;The Statistics of Sharpe Ratios,&rdquo; <i>Financial Analysts Journal</i> 58 (2002).</li><li>D. H. Bailey and M. L&oacute;pez de Prado, &ldquo;The Deflated Sharpe Ratio,&rdquo; <i>Journal of Portfolio Management</i> 40 (2014).</li><li>M. L&oacute;pez de Prado, <i>Advances in Financial Machine Learning</i>, Wiley (2018).</li></ul>
+<p><b>Derivatives and volatility</b></p><ul><li>F. Black and M. Scholes, &ldquo;The Pricing of Options and Corporate Liabilities,&rdquo; <i>Journal of Political Economy</i> 81 (1973).</li><li>R. C. Merton, &ldquo;Theory of Rational Option Pricing,&rdquo; <i>Bell Journal of Economics and Management Science</i> 4 (1973).</li><li>M. Brenner and M. G. Subrahmanyam, &ldquo;A Simple Formula to Compute the Implied Standard Deviation,&rdquo; <i>Financial Analysts Journal</i> 44 (1988).</li><li>M. Parkinson, &ldquo;The Extreme Value Method for Estimating the Variance of the Rate of Return,&rdquo; <i>Journal of Business</i> 53 (1980).</li><li>M. B. Garman and M. J. Klass, &ldquo;On the Estimation of Security Price Volatilities from Historical Data,&rdquo; <i>Journal of Business</i> 53 (1980).</li><li>T. Bollerslev, &ldquo;Generalized Autoregressive Conditional Heteroskedasticity,&rdquo; <i>Journal of Econometrics</i> 31 (1986).</li><li>S. L. Heston, &ldquo;A Closed-Form Solution for Options with Stochastic Volatility with Applications to Bond and Currency Options,&rdquo; <i>Review of Financial Studies</i> 6 (1993).</li><li>J. Gatheral, <i>The Volatility Surface: A Practitioner&rsquo;s Guide</i>, Wiley (2006).</li></ul>
+<p><b>Microstructure, market making and execution</b></p><ul><li>R. Roll, &ldquo;A Simple Implicit Measure of the Effective Bid-Ask Spread in an Efficient Market,&rdquo; <i>Journal of Finance</i> 39 (1984).</li><li>L. R. Glosten and P. R. Milgrom, &ldquo;Bid, Ask and Transaction Prices in a Specialist Market with Heterogeneously Informed Traders,&rdquo; <i>Journal of Financial Economics</i> 14 (1985).</li><li>A. S. Kyle, &ldquo;Continuous Auctions and Insider Trading,&rdquo; <i>Econometrica</i> 53 (1985).</li><li>M. Avellaneda and S. Stoikov, &ldquo;High-Frequency Trading in a Limit Order Book,&rdquo; <i>Quantitative Finance</i> 8 (2008).</li><li>R. Almgren and N. Chriss, &ldquo;Optimal Execution of Portfolio Transactions,&rdquo; <i>Journal of Risk</i> 3 (2000).</li><li>J.-P. Bouchaud, J. Bonart, J. Donier and M. Gould, <i>Trades, Quotes and Prices</i>, Cambridge University Press (2018).</li></ul>
+<p><b>Portfolios</b></p><ul><li>H. Markowitz, &ldquo;Portfolio Selection,&rdquo; <i>Journal of Finance</i> 7 (1952).</li><li>O. Ledoit and M. Wolf, &ldquo;A Well-Conditioned Estimator for Large-Dimensional Covariance Matrices,&rdquo; <i>Journal of Multivariate Analysis</i> 88 (2004).</li><li>R. C. Grinold, &ldquo;The Fundamental Law of Active Management,&rdquo; <i>Journal of Portfolio Management</i> 15 (1989).</li><li>R. C. Grinold and R. N. Kahn, <i>Active Portfolio Management</i>, 2nd ed., McGraw-Hill (2000).</li></ul>
+<p><b>Computing</b></p><ul><li>S. Williams, A. Waterman and D. Patterson, &ldquo;Roofline: An Insightful Visual Performance Model for Multicore Architectures,&rdquo; <i>Communications of the ACM</i> 52 (2009).</li><li>W. Kwon et al., &ldquo;Efficient Memory Management for Large Language Model Serving with PagedAttention,&rdquo; <i>SOSP</i> (2023).</li><li>J. Stam, &ldquo;Stable Fluids,&rdquo; <i>SIGGRAPH</i> (1999).</li><li>R. Fedkiw, J. Stam and H. W. Jensen, &ldquo;Visual Simulation of Smoke,&rdquo; <i>SIGGRAPH</i> (2001).</li></ul>
+<p class="small">These notes are general reference material for education. They are not investment advice. Corrections are welcome at <a href="mailto:zmb3@illinois.edu">zmb3@illinois.edu</a>.</p>
+</td></tr></table>
+<br>
+<hr width="80%" size="3" noshade>
+<!--mtc:footer-->
+<div class="footer">
+<p>[ <a href="index.html">Home</a> | <a href="about.html">Who We Are</a> | <a href="research.html">Research</a> | <a href="puzzles.html">Puzzles</a> | <a href="careers.html">Join Us</a> | <a href="contact.html">Contact</a> ]</p>
+<p><a href="disclosures.html">Disclosures</a> | <a href="privacy.html">Privacy</a> | <a href="disclosures.html#fraud">Fraud and Impersonation Warning</a> | <a href="credits.html">Photo credits</a></p>
+<p>Contact: <a href="mailto:zmb3@illinois.edu">zmb3@illinois.edu</a></p>
+<p>&copy; 2026 Matthiessen Trading Company. All rights reserved.</p>
+<p>This site is provided for informational and educational purposes only. Nothing on it is investment advice, or an offer or solicitation to buy or sell any security or other financial instrument. Matthiessen Trading Company does not accept money from the public.</p>
+</div>
+<!--/mtc:footer-->
+</center>
+</body>
+</html>

@@ -1,0 +1,6 @@
+# Changing a strategy's stage, limits or profit share needs a founder's approval.
+/engine/config/allocations.toml  @zachmb
+/engine/mtc/risk.py              @zachmb
+/engine/mtc/gateway.py           @zachmb
+/engine/mtc/brokers/             @zachmb
+/engine/mtc/accounting.py        @zachmb

@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Options Pricing - Matthiessen Trading Company</title>
+<style>
+body { background: #fff; color: #000; font-family: "Times New Roman", Times, serif; margin: 20px; }
+h1 { font-size: 36px; }
+a:link { color: #0000ee; } a:visited { color: #551a8b; }
+img { border: 2px solid #000; }
+td { padding: 4px; }
+pre { font-size: 14px; }
+.small { font-size: 12px; }
+@media (max-width: 760px) {
+  body { margin: 10px; }
+  h1 { font-size: 26px; }
+  .hero { height: 100svh; margin: -10px -10px 16px -10px; }
+  .hero h1 { font-size: 34px; }
+  table[width], table[width] > tbody, table[width] > tbody > tr, table[width] > tbody > tr > td { display: block; width: auto; max-width: 100%; box-sizing: border-box; }
+  td { padding: 6px; }
+  pre { font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  tt, code { overflow-wrap: anywhere; }
+  table table { display: block; overflow-x: auto; max-width: 100%; }
+  .photos, .photos tbody, .photos tr { display: block; }
+  .photos td { display: inline-block; width: calc(50% - 10px); vertical-align: top; padding: 2px; }
+  .photos img { width: 100%; height: auto; }
+  ul { padding-left: 20px; }
+  li { padding: 4px 0; }
+}
+</style>
+<!--mtc:head-->
+<meta name="description" content="A quant trading firm at UIUC that trades real money.">
+<link rel="icon" href="/favicon.ico" sizes="32x32">
+<link rel="icon" type="image/png" href="/favicon.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="canonical" href="https://matthtc.com/options.html">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Matthiessen Trading Company">
+<meta property="og:title" content="Options Pricing - Matthiessen Trading Company">
+<meta property="og:description" content="A quant trading firm at UIUC that trades real money.">
+<meta property="og:url" content="https://matthtc.com/options.html">
+<meta property="og:image" content="https://matthtc.com/img/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#ffffff">
+<style>
+.navbar { font-size: 16px; margin: 0 0 6px; }
+.footer { font-size: 12px; max-width: 680px; margin: 0 auto; }
+.footer p { margin: 6px 0; }
+.eq { overflow-x: auto; overflow-y: hidden; margin: 8px 0; }
+.katex { font-size: 1.08em; }
+.katex-display { margin: 6px 0; }
+@media (max-width: 760px) {
+  .small, .footer { font-size: 14px; }
+  .navbar { line-height: 1.2; margin: 4px 0 10px; }
+  .navbar a, .footer a { display: inline-block; padding: 7px 3px; }
+  .footer p { margin: 2px 0; }
+  .eq { margin: 4px 0; }
+}
+</style>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+<script>
+function mtcFit(root) { (root || document).querySelectorAll('.katex-display > .katex').forEach(function (k) { k.style.fontSize = ''; var r = k.parentNode.clientWidth / k.scrollWidth; if (r < 1) { var px = parseFloat(getComputedStyle(k).fontSize); k.style.fontSize = (px * Math.max(0.6, r * 0.97)).toFixed(2) + 'px'; } }); }
+function mtcMath(el) { if (window.renderMathInElement) { renderMathInElement(el, { delimiters: [{left: '$$', right: '$$', display: true}, {left: '\\(', right: '\\)', display: false}], throwOnError: false }); mtcFit(el); requestAnimationFrame(function () { if (document.fonts) document.fonts.ready.then(function () { mtcFit(el); }); }); setTimeout(function () { mtcFit(el); }, 800); } }
+window.addEventListener('resize', function () { clearTimeout(window._mf); window._mf = setTimeout(function () { mtcFit(); }, 150); });
+document.addEventListener('DOMContentLoaded', function () { mtcMath(document.body); if (document.fonts) document.fonts.ready.then(function () { mtcFit(); }); });
+</script>
+<!--/mtc:head-->
+</head>
+<body>
+<center>
+<h1>Options Pricing</h1>
+<!--mtc:nav-->
+<p class="navbar">[ <a href="index.html">Home</a> | <a href="about.html">Who We Are</a> | <a href="research.html">Research</a> | <a href="puzzles.html">Puzzles</a> | <a href="careers.html">Join Us</a> | <a href="contact.html">Contact</a> ]</p>
+<!--/mtc:nav-->
+<hr width="80%" size="3" noshade>
+<br>
+<table width="680" border="1" cellpadding="10" cellspacing="0" bgcolor="#ffffff"><tr><td align="left">
+<p><b>1. Black&ndash;Scholes PDE</b></p>
+<p>Under geometric Brownian motion \(dS = \mu S\,dt + \sigma S\,dW\), a delta-hedged option earns the risk-free rate, so its price \(V(S,t)\) solves</p>
+<div class="eq">
+$$ \frac{\partial V}{\partial t} + \frac{1}{2}\sigma^2 S^2 \frac{\partial^2 V}{\partial S^2} + r S \frac{\partial V}{\partial S} - r V = 0 $$
+</div>
+<p><b>2. Closed form (European call)</b></p>
+<div class="eq">
+$$ C = S\,N(d_1) - K e^{-r\tau} N(d_2) $$
+$$ \begin{aligned} d_1 &= \frac{\ln(S/K) + (r + \sigma^2/2)\,\tau}{\sigma\sqrt{\tau}} \\ d_2 &= d_1 - \sigma\sqrt{\tau} \end{aligned} $$
+</div>
+<p>Put&ndash;call parity: \(C - P = S - K e^{-r\tau}\). Any violation is an arbitrage.</p>
+<p><b>3. The Greeks (call, no dividends)</b></p>
+<table border="1" cellpadding="4" cellspacing="0">
+<tr bgcolor="#c0c0c0"><th>Greek</th><th>Definition</th><th>Formula</th></tr>
+<tr><td>Delta</td><td>\(\partial V/\partial S\)</td><td>\(N(d_1)\)</td></tr>
+<tr><td>Gamma</td><td>\(\partial^2 V/\partial S^2\)</td><td>\(\dfrac{n(d_1)}{S\sigma\sqrt{\tau}}\)</td></tr>
+<tr><td>Vega</td><td>\(\partial V/\partial \sigma\)</td><td>\(S\,n(d_1)\sqrt{\tau}\)</td></tr>
+<tr><td>Theta</td><td>\(\partial V/\partial t\)</td><td>\(-\dfrac{S\,n(d_1)\,\sigma}{2\sqrt{\tau}} - rK e^{-r\tau} N(d_2)\)</td></tr>
+<tr><td>Rho</td><td>\(\partial V/\partial r\)</td><td>\(K\tau e^{-r\tau} N(d_2)\)</td></tr>
+</table>
+<p>\(n(x)\) is the standard normal density and \(N(x)\) its CDF.</p>
+<p><b>4. Where the money is: gamma vs. theta</b></p>
+<p>Over a short interval, the P&amp;L of a delta-hedged long option is</p>
+<div class="eq">
+$$ d\,\mathrm{PnL} = \frac{1}{2}\,\Gamma S^2 \left( \sigma_{\text{realized}}^2 - \sigma_{\text{implied}}^2 \right) dt $$
+</div>
+<p>Long gamma pays when the market moves more than the price implied. Short gamma collects theta when it moves less. An options book is a position on realized minus implied variance, weighted by dollar gamma.</p>
+<p><b>5. Implied volatility</b></p>
+<p>Vega is positive, so price is monotone in \(\sigma\) and Newton's method converges fast:</p>
+<div class="eq">
+$$ \sigma_{n+1} = \sigma_n - \frac{\mathrm{BS}(\sigma_n) - V_{\text{market}}}{\mathrm{Vega}(\sigma_n)} $$
+</div>
+<p>A useful start for at-the-money options (Brenner&ndash;Subrahmanyam): \(\sigma_0 = \sqrt{2\pi/\tau}\cdot C/S\).</p>
+</td></tr></table>
+<br>
+<hr width="80%" size="3" noshade>
+<!--mtc:footer-->
+<div class="footer">
+<p>[ <a href="index.html">Home</a> | <a href="about.html">Who We Are</a> | <a href="research.html">Research</a> | <a href="puzzles.html">Puzzles</a> | <a href="careers.html">Join Us</a> | <a href="contact.html">Contact</a> ]</p>
+<p><a href="disclosures.html">Disclosures</a> | <a href="privacy.html">Privacy</a> | <a href="disclosures.html#fraud">Fraud and Impersonation Warning</a> | <a href="credits.html">Photo credits</a></p>
+<p>Contact: <a href="mailto:zmb3@illinois.edu">zmb3@illinois.edu</a></p>
+<p>&copy; 2026 Matthiessen Trading Company. All rights reserved.</p>
+<p>This site is provided for informational and educational purposes only. Nothing on it is investment advice, or an offer or solicitation to buy or sell any security or other financial instrument. Matthiessen Trading Company does not accept money from the public.</p>
+</div>
+<!--/mtc:footer-->
+</center>
+</body>
+</html>

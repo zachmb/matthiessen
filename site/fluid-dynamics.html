@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fluid Dynamics - Matthiessen Trading Company</title>
+<style>
+body { background: #fff; color: #000; font-family: "Times New Roman", Times, serif; margin: 20px; }
+h1 { font-size: 36px; }
+a:link { color: #0000ee; } a:visited { color: #551a8b; }
+img { border: 2px solid #000; }
+td { padding: 4px; }
+pre { font-size: 14px; }
+.small { font-size: 12px; }
+@media (max-width: 760px) {
+  body { margin: 10px; }
+  h1 { font-size: 26px; }
+  .hero { height: 100svh; margin: -10px -10px 16px -10px; }
+  .hero h1 { font-size: 34px; }
+  table[width], table[width] > tbody, table[width] > tbody > tr, table[width] > tbody > tr > td { display: block; width: auto; max-width: 100%; box-sizing: border-box; }
+  td { padding: 6px; }
+  pre { font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  tt, code { overflow-wrap: anywhere; }
+  table table { display: block; overflow-x: auto; max-width: 100%; }
+  .photos, .photos tbody, .photos tr { display: block; }
+  .photos td { display: inline-block; width: calc(50% - 10px); vertical-align: top; padding: 2px; }
+  .photos img { width: 100%; height: auto; }
+  ul { padding-left: 20px; }
+  li { padding: 4px 0; }
+}
+</style>
+<!--mtc:head-->
+<meta name="description" content="A quant trading firm at UIUC that trades real money.">
+<link rel="icon" href="/favicon.ico" sizes="32x32">
+<link rel="icon" type="image/png" href="/favicon.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="canonical" href="https://matthtc.com/fluid-dynamics.html">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Matthiessen Trading Company">
+<meta property="og:title" content="Fluid Dynamics - Matthiessen Trading Company">
+<meta property="og:description" content="A quant trading firm at UIUC that trades real money.">
+<meta property="og:url" content="https://matthtc.com/fluid-dynamics.html">
+<meta property="og:image" content="https://matthtc.com/img/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#ffffff">
+<style>
+.navbar { font-size: 16px; margin: 0 0 6px; }
+.footer { font-size: 12px; max-width: 680px; margin: 0 auto; }
+.footer p { margin: 6px 0; }
+.eq { overflow-x: auto; overflow-y: hidden; margin: 8px 0; }
+.katex { font-size: 1.08em; }
+.katex-display { margin: 6px 0; }
+@media (max-width: 760px) {
+  .small, .footer { font-size: 14px; }
+  .navbar { line-height: 1.2; margin: 4px 0 10px; }
+  .navbar a, .footer a { display: inline-block; padding: 7px 3px; }
+  .footer p { margin: 2px 0; }
+  .eq { margin: 4px 0; }
+}
+</style>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+<script>
+function mtcFit(root) { (root || document).querySelectorAll('.katex-display > .katex').forEach(function (k) { k.style.fontSize = ''; var r = k.parentNode.clientWidth / k.scrollWidth; if (r < 1) { var px = parseFloat(getComputedStyle(k).fontSize); k.style.fontSize = (px * Math.max(0.6, r * 0.97)).toFixed(2) + 'px'; } }); }
+function mtcMath(el) { if (window.renderMathInElement) { renderMathInElement(el, { delimiters: [{left: '$$', right: '$$', display: true}, {left: '\\(', right: '\\)', display: false}], throwOnError: false }); mtcFit(el); requestAnimationFrame(function () { if (document.fonts) document.fonts.ready.then(function () { mtcFit(el); }); }); setTimeout(function () { mtcFit(el); }, 800); } }
+window.addEventListener('resize', function () { clearTimeout(window._mf); window._mf = setTimeout(function () { mtcFit(); }, 150); });
+document.addEventListener('DOMContentLoaded', function () { mtcMath(document.body); if (document.fonts) document.fonts.ready.then(function () { mtcFit(); }); });
+</script>
+<!--/mtc:head-->
+</head>
+<body>
+<center>
+<h1>Fluid Dynamics</h1>
+<!--mtc:nav-->
+<p class="navbar">[ <a href="index.html">Home</a> | <a href="about.html">Who We Are</a> | <a href="research.html">Research</a> | <a href="puzzles.html">Puzzles</a> | <a href="careers.html">Join Us</a> | <a href="contact.html">Contact</a> ]</p>
+<!--/mtc:nav-->
+<hr width="80%" size="3" noshade>
+<br>
+<table width="680" border="1" cellpadding="10" cellspacing="0" bgcolor="#ffffff"><tr><td align="left">
+<p><b>2D incompressible Navier&ndash;Stokes</b></p>
+<div class="eq">$$ \frac{\partial u}{\partial t} + (u \cdot \nabla) u = -\frac{1}{\rho} \nabla p + \nu \nabla^2 u + f $$
+$$ \nabla \cdot u = 0 $$</div>
+<p><b>Stable fluids, one step (semi-Lagrangian)</b></p>
+<pre>
+  1. Advect velocity:  u*  = u(x - dt*u)
+  2. Add forces:       u** = u* + dt*(buoyancy + vorticity confinement)
+  3. Solve pressure:   lap p = (rho/dt) * div u**
+  4. Project:          u_new = u** - (dt/rho) * grad p
+</pre>
+<p><b>Vorticity confinement</b></p>
+<div class="eq">$$ f_{\text{vort}} = \epsilon \, \Delta x \, (\omega \times n), \qquad \omega = \nabla \times u $$</div>
+<p>Higher \(\epsilon\) gives thinner, more turbulent strands. Lower \(\epsilon\) gives smoother plumes.</p>
+<p><b>Parameters</b></p>
+<table border="1" cellpadding="4" cellspacing="0">
+<tr bgcolor="#c0c0c0"><th>Parameter</th><th>Symbol</th><th>Typical value</th></tr>
+<tr><td>Kinematic viscosity</td><td>\(\nu\)</td><td>\(10^{-5}\) to \(10^{-3}\) m&sup2;/s</td></tr>
+<tr><td>Density (smoke)</td><td>\(\rho\)</td><td>~1.2 kg/m&sup3;</td></tr>
+<tr><td>Grid resolution</td><td>\(N \times N\)</td><td>256 to 512</td></tr>
+<tr><td>Timestep</td><td>\(\Delta t\)</td><td>\(1/N\) (CFL)</td></tr>
+<tr><td>Vorticity confinement</td><td>\(\epsilon\)</td><td>0.1 to 5.0</td></tr>
+</table>
+</td></tr></table>
+<br>
+<hr width="80%" size="3" noshade>
+<!--mtc:footer-->
+<div class="footer">
+<p>[ <a href="index.html">Home</a> | <a href="about.html">Who We Are</a> | <a href="research.html">Research</a> | <a href="puzzles.html">Puzzles</a> | <a href="careers.html">Join Us</a> | <a href="contact.html">Contact</a> ]</p>
+<p><a href="disclosures.html">Disclosures</a> | <a href="privacy.html">Privacy</a> | <a href="disclosures.html#fraud">Fraud and Impersonation Warning</a> | <a href="credits.html">Photo credits</a></p>
+<p>Contact: <a href="mailto:zmb3@illinois.edu">zmb3@illinois.edu</a></p>
+<p>&copy; 2026 Matthiessen Trading Company. All rights reserved.</p>
+<p>This site is provided for informational and educational purposes only. Nothing on it is investment advice, or an offer or solicitation to buy or sell any security or other financial instrument. Matthiessen Trading Company does not accept money from the public.</p>
+</div>
+<!--/mtc:footer-->
+</center>
+</body>
+</html>

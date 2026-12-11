@@ -1,0 +1,110 @@
+"""The run loop shared by backtest, paper and live. Only the feed and the broker change."""
+from __future__ import annotations
+
+import traceback
+from dataclasses import dataclass, field
+from datetime import date, datetime
+from pathlib import Path
+from typing import Iterable
+
+from .alerts import Alerter
+from .brokers.base import Broker
+from .config import FirmConfig, StrategyConfig
+from .gateway import Gateway
+from .ledger import Ledger
+from .risk import KillSwitch, RiskEngine
+from .strategy import Context
+from .types import Bar
+
+MODE_STAGES = {"backtest": ("backtest", "paper", "live"), "paper": ("paper", "live"), "live": ("live",)}
+
+
+@dataclass
+class Engine:
+    firm: FirmConfig
+    broker: Broker
+    ledger: Ledger
+    mode: str = "backtest"
+    state_dir: Path = Path("state")
+    alerts: Alerter = field(default_factory=lambda: Alerter(None))
+    only: list[str] | None = None        # restrict to these strategy names
+
+    def __post_init__(self):
+        if self.mode not in MODE_STAGES:
+            raise ValueError(f"mode must be one of {list(MODE_STAGES)}")
+        if self.mode == "live" and not self.broker.live:
+            raise ValueError("live mode needs a live broker adapter")
+        if self.mode != "live" and self.broker.live:
+            raise ValueError(f"{self.mode} mode must not use a live broker")
+        self.kill = KillSwitch(self.state_dir)
+        self.risk = RiskEngine(self.firm, self.ledger, self.kill)
+        self.gateway = Gateway(self.ledger, self.broker, self.risk, self.alerts)
+        self.active: dict[str, StrategyConfig] = {
+            n: c for n, c in self.firm.strategies.items()
+            if c.stage in MODE_STAGES[self.mode] and (self.only is None or n in self.only)}
+        self.strats, self.ctx = {}, {}
+        for name, cfg in self.active.items():
+            self.strats[name] = cfg.load()
+            self.ctx[name] = Context(name, self.ledger)
+            self.ctx[name].params = cfg.params
+            self.strats[name].on_start(self.ctx[name])
+        self._day: date | None = None
+
+    def run(self, bars: Iterable[Bar]) -> int:
+        """Process bars. With a persistent ledger, bars at or before the last processed bar only
+        warm up strategy history and prices, so re-running paper/live never trades a bar twice.
+        Returns the number of bars traded."""
+        done = self.ledger.get_meta("last_ts")
+        done = datetime.fromisoformat(done) if done else None
+        last_ts, traded = None, 0
+        for bar in bars:
+            if done is not None and bar.ts <= done:
+                self.warm(bar)
+                continue
+            self.step(bar)
+            last_ts, traded = bar.ts, traded + 1
+        if last_ts is not None:
+            self.ledger.snapshot(last_ts.date(), self.active)
+            self.ledger.set_meta("last_ts", last_ts.isoformat())
+        return traded
+
+    def warm(self, bar: Bar) -> None:
+        self.ledger.mark(bar.symbol, bar.close)
+        self._day = bar.ts.date()
+        for name, strat in self.strats.items():
+            symbols = strat.symbols or self.active[name].symbols
+            if not symbols or bar.symbol in symbols:
+                self.ctx[name]._record(bar)
+
+    def step(self, bar: Bar) -> None:
+        d = bar.ts.date()
+        if self._day is not None and d != self._day:
+            self.ledger.snapshot(self._day, self.active)        # close out yesterday's equity
+        self._day = d
+
+        # 1. orders sent on earlier bars fill now
+        self.gateway.on_fills(self.broker.on_bar(bar))
+        # 2. mark to market
+        self.ledger.mark(bar.symbol, bar.close)
+        # 3. loss limits
+        for name, why in self.risk.check_losses(self.active, bar.ts):
+            self.ledger.event(name, "halt", why, bar.ts)
+            self.alerts.send(f"HALT {name}: {why}")
+        # 4. strategies decide
+        for name, strat in self.strats.items():
+            symbols = strat.symbols or self.active[name].symbols
+            if symbols and bar.symbol not in symbols:
+                continue
+            ctx = self.ctx[name]
+            ctx._record(bar)
+            if self.kill.killed(name):
+                continue
+            try:
+                targets = strat.on_bar(bar, ctx)
+            except Exception as e:
+                self.kill.kill(name, f"exception: {e!r}")
+                self.ledger.event(name, "error", traceback.format_exc(), bar.ts)
+                self.alerts.send(f"ERROR {name} crashed and was stopped: {e!r}")
+                continue
+            if targets:
+                self.gateway.set_targets(self.active[name], dict(targets), bar.ts)

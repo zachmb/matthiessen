@@ -1,0 +1,18 @@
+{
+  "groups": {
+    "group:founders": ["zachmb@github"],
+    "group:members": []
+  },
+  "tagOwners": {
+    "tag:prod": ["group:founders"],
+    "tag:research": ["group:founders"]
+  },
+  "acls": [
+    { "action": "accept", "src": ["group:founders"], "dst": ["*:*"] },
+    { "action": "accept", "src": ["group:members"], "dst": ["tag:research:22", "tag:research:4000"] }
+  ],
+  "ssh": [
+    { "action": "accept", "src": ["group:founders"], "dst": ["tag:prod", "tag:research"], "users": ["autogroup:nonroot", "root"] },
+    { "action": "accept", "src": ["group:members"], "dst": ["tag:research"], "users": ["autogroup:nonroot"] }
+  ]
+}

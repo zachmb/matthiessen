@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stochastic Calculus - Matthiessen Trading Company</title>
+<style>
+body { background: #fff; color: #000; font-family: "Times New Roman", Times, serif; margin: 20px; }
+h1 { font-size: 36px; }
+a:link { color: #0000ee; } a:visited { color: #551a8b; }
+img { border: 2px solid #000; }
+td { padding: 4px; }
+pre { font-size: 14px; }
+.small { font-size: 12px; }
+@media (max-width: 760px) {
+  body { margin: 10px; }
+  h1 { font-size: 26px; }
+  .hero { height: 100svh; margin: -10px -10px 16px -10px; }
+  .hero h1 { font-size: 34px; }
+  table[width], table[width] > tbody, table[width] > tbody > tr, table[width] > tbody > tr > td { display: block; width: auto; max-width: 100%; box-sizing: border-box; }
+  td { padding: 6px; }
+  pre { font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  tt, code { overflow-wrap: anywhere; }
+  table table { display: block; overflow-x: auto; max-width: 100%; }
+  .photos, .photos tbody, .photos tr { display: block; }
+  .photos td { display: inline-block; width: calc(50% - 10px); vertical-align: top; padding: 2px; }
+  .photos img { width: 100%; height: auto; }
+  ul { padding-left: 20px; }
+  li { padding: 4px 0; }
+}
+</style>
+<!--mtc:head-->
+<meta name="description" content="A quant trading firm at UIUC that trades real money.">
+<link rel="icon" href="/favicon.ico" sizes="32x32">
+<link rel="icon" type="image/png" href="/favicon.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="canonical" href="https://matthtc.com/stochastic-calculus.html">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Matthiessen Trading Company">
+<meta property="og:title" content="Stochastic Calculus - Matthiessen Trading Company">
+<meta property="og:description" content="A quant trading firm at UIUC that trades real money.">
+<meta property="og:url" content="https://matthtc.com/stochastic-calculus.html">
+<meta property="og:image" content="https://matthtc.com/img/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#ffffff">
+<style>
+.navbar { font-size: 16px; margin: 0 0 6px; }
+.footer { font-size: 12px; max-width: 680px; margin: 0 auto; }
+.footer p { margin: 6px 0; }
+.eq { overflow-x: auto; overflow-y: hidden; margin: 8px 0; }
+.katex { font-size: 1.08em; }
+.katex-display { margin: 6px 0; }
+@media (max-width: 760px) {
+  .small, .footer { font-size: 14px; }
+  .navbar { line-height: 1.2; margin: 4px 0 10px; }
+  .navbar a, .footer a { display: inline-block; padding: 7px 3px; }
+  .footer p { margin: 2px 0; }
+  .eq { margin: 4px 0; }
+}
+</style>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+<script>
+function mtcFit(root) { (root || document).querySelectorAll('.katex-display > .katex').forEach(function (k) { k.style.fontSize = ''; var r = k.parentNode.clientWidth / k.scrollWidth; if (r < 1) { var px = parseFloat(getComputedStyle(k).fontSize); k.style.fontSize = (px * Math.max(0.6, r * 0.97)).toFixed(2) + 'px'; } }); }
+function mtcMath(el) { if (window.renderMathInElement) { renderMathInElement(el, { delimiters: [{left: '$$', right: '$$', display: true}, {left: '\\(', right: '\\)', display: false}], throwOnError: false }); mtcFit(el); requestAnimationFrame(function () { if (document.fonts) document.fonts.ready.then(function () { mtcFit(el); }); }); setTimeout(function () { mtcFit(el); }, 800); } }
+window.addEventListener('resize', function () { clearTimeout(window._mf); window._mf = setTimeout(function () { mtcFit(); }, 150); });
+document.addEventListener('DOMContentLoaded', function () { mtcMath(document.body); if (document.fonts) document.fonts.ready.then(function () { mtcFit(); }); });
+</script>
+<!--/mtc:head-->
+</head>
+<body>
+<center>
+<h1>Stochastic Calculus</h1>
+<!--mtc:nav-->
+<p class="navbar">[ <a href="index.html">Home</a> | <a href="about.html">Who We Are</a> | <a href="research.html">Research</a> | <a href="puzzles.html">Puzzles</a> | <a href="careers.html">Join Us</a> | <a href="contact.html">Contact</a> ]</p>
+<!--/mtc:nav-->
+<hr width="80%" size="3" noshade>
+<br>
+<table width="680" border="1" cellpadding="10" cellspacing="0" bgcolor="#ffffff"><tr><td align="left">
+<p><b>1. Brownian motion</b></p>
+<p>\(W(0) = 0\), independent Gaussian increments \(W(t) - W(s) \sim N(0,\, t - s)\), continuous paths. Its paths are nowhere differentiable, but its quadratic variation is exact:</p>
+<div class="eq">$$ \begin{gathered} [W]_t = \lim \sum \big( W(t_{i+1}) - W(t_i) \big)^2 = t \\ \text{so} \quad (dW)^2 = dt \end{gathered} $$</div>
+<p><b>2. Ito's lemma</b></p>
+<p>If \(dX = \mu\, dt + \sigma\, dW\) and \(f(t, x)\) is smooth, the second-order term survives because \((dW)^2 = dt\):</p>
+<div class="eq">$$ df = \left( f_t + \mu f_x + \frac{1}{2} \sigma^2 f_{xx} \right) dt + \sigma f_x\, dW $$</div>
+<p><b>3. Geometric Brownian motion</b></p>
+<p>Apply Ito to \(\ln S\) with \(dS = \mu S\, dt + \sigma S\, dW\):</p>
+<div class="eq">$$ \begin{aligned} d(\ln S) &= \left(\mu - \frac{\sigma^2}{2}\right) dt + \sigma\, dW \\[6pt] S(t) &= S(0) \exp\!\left( \left(\mu - \frac{\sigma^2}{2}\right) t + \sigma W(t) \right) \end{aligned} $$</div>
+<p>The mean grows at \(\mu\) but the median grows at \(\mu - \sigma^2/2\). That gap, the volatility drag, is why a +50% / -50% sequence loses 25%.</p>
+<p><b>4. Change of measure (Girsanov)</b></p>
+<p>Define \(W_Q(t) = W(t) + \frac{\mu - r}{\sigma}\, t\). Under the measure Q with density</p>
+<div class="eq">$$ \frac{dQ}{dP} = \exp\!\left( -\lambda W(T) - \frac{1}{2} \lambda^2 T \right), \qquad \lambda = \frac{\mu - r}{\sigma} $$</div>
+<p>\(W_Q\) is a Brownian motion and the stock drifts at \(r\). \(\lambda\) is the market price of risk.</p>
+<p><b>5. Feynman&ndash;Kac</b></p>
+<p>The solution of \(V_t + r S V_S + \frac{1}{2} \sigma^2 S^2 V_{SS} - r V = 0\) with \(V(T, S) = g(S)\) is an expectation:</p>
+<div class="eq">$$ V(t, S) = \mathbb{E}_Q\!\left[ e^{-r (T - t)} g(S(T)) \,\middle|\, S(t) = S \right] $$</div>
+<p>Every pricing PDE is a Monte Carlo problem, and every Monte Carlo problem is a PDE.</p>
+<p><b>6. Reflection principle</b></p>
+<p>For \(a &gt; 0\), reflecting the path at its first hit of \(a\) gives</p>
+<div class="eq">$$ \begin{aligned} P\!\left( \max_{s \le T} W(s) \ge a \right) &= 2\, P\big( W(T) \ge a \big) \\ &= 2 \left( 1 - N\!\left( \frac{a}{\sqrt{T}} \right) \right) \end{aligned} $$</div>
+<p>This prices barrier options and tells you how often a stop-loss at distance \(a\) gets touched.</p>
+
+</td></tr></table>
+<br>
+<hr width="80%" size="3" noshade>
+<!--mtc:footer-->
+<div class="footer">
+<p>[ <a href="index.html">Home</a> | <a href="about.html">Who We Are</a> | <a href="research.html">Research</a> | <a href="puzzles.html">Puzzles</a> | <a href="careers.html">Join Us</a> | <a href="contact.html">Contact</a> ]</p>
+<p><a href="disclosures.html">Disclosures</a> | <a href="privacy.html">Privacy</a> | <a href="disclosures.html#fraud">Fraud and Impersonation Warning</a> | <a href="credits.html">Photo credits</a></p>
+<p>Contact: <a href="mailto:zmb3@illinois.edu">zmb3@illinois.edu</a></p>
+<p>&copy; 2026 Matthiessen Trading Company. All rights reserved.</p>
+<p>This site is provided for informational and educational purposes only. Nothing on it is investment advice, or an offer or solicitation to buy or sell any security or other financial instrument. Matthiessen Trading Company does not accept money from the public.</p>
+</div>
+<!--/mtc:footer-->
+</center>
+</body>
+</html>

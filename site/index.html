@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Matthiessen Trading Company</title>
+<style>
+body { background: #fff; color: #000; font-family: "Times New Roman", Times, serif; margin: 20px; }
+h1 { font-size: 36px; }
+a:link { color: #0000ee; } a:visited { color: #551a8b; }
+img { border: 2px solid #000; }
+td { padding: 4px; }
+pre { font-size: 14px; }
+.small { font-size: 12px; }
+.hero { height: 100vh; margin: -20px -20px 20px -20px; background: #000 url(img/hero.jpg) center / cover no-repeat; display: flex; align-items: center; justify-content: center; }
+.brand { text-align: center; }
+.logo { display: block; margin: 0 auto 16px; border: 3px solid #fff; box-shadow: 3px 3px 0 #000; }
+.hero h1 { color: #fff; font-size: 56px; text-shadow: 2px 2px 0 #000, 0 0 12px rgba(0,0,0,.6); margin: 0; padding: 0 20px; text-align: center; }
+#map { width: 760px; height: 640px; }
+.leaflet-popup.pagepop .leaflet-popup-content-wrapper { border-radius: 0; border: 2px solid #000; box-shadow: 4px 4px 0 #000; background: #fff; }
+.leaflet-popup.pagepop .leaflet-popup-content { font-family: "Times New Roman", Times, serif; font-size: 15px; line-height: 1.35; text-align: left; margin: 12px 16px; }
+.pagepop h2 { margin: 0 0 4px; font-size: 22px; }
+.pagepop pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
+.pagepop table { font-size: 14px; }
+.leaflet-container .pagepop a.leaflet-popup-close-button { font: bold 40px/44px Arial, sans-serif; width: 44px; height: 44px; color: #000; }
+.pagepop a.leaflet-popup-close-button:hover { color: #c00; }
+.leaflet-popup.pagepop .leaflet-popup-content-wrapper { padding: 44px 0 0; }
+.leaflet-popup.pagepop .leaflet-popup-content { margin: 0 6px 10px 16px; padding-right: 10px; }
+.leaflet-container .pagepop a.leaflet-popup-close-button { top: 0; right: 2px; }
+#map.reading .leaflet-control-zoom { display: none; }
+.mob { display: none; }
+.photos td { vertical-align: top; }
+.photos img { display: block; }
+.intro { font-size: 18px; margin: 4px 0 8px; }
+.pin { background: #f00; border: 2px solid #000; border-radius: 50%; }
+.leaflet-tooltip.pinlabel { background: #ffffcc; border: 1px solid #000; border-radius: 0; box-shadow: 2px 2px 0 #000; font-family: "Times New Roman", Times, serif; font-size: 13px; padding: 2px 5px; line-height: 1.15; }
+.leaflet-tooltip.pinlabel a { font-weight: bold; }
+.leaflet-tooltip.pinlabel small { color: #333; }
+.leaflet-tooltip.pinlabel::before { display: none; }
+@media (max-width: 1240px) {
+  .layout, .layout > tbody, .layout > tbody > tr, .layout > tbody > tr > td { display: block; width: auto; }
+  .layout > tbody > tr > td { margin: 0 auto 12px; text-align: center; }
+  .photos { margin: 0 auto; }
+  .map { margin: 0 auto; }
+  #map { width: min(760px, calc(100vw - 60px)); }
+}
+@media (max-width: 760px) {
+  body { margin: 10px; }
+  h1 { font-size: 26px; }
+  .hero { height: 100svh; margin: -10px -10px 16px -10px; }
+  .hero h1 { font-size: 34px; }
+  .logo { width: 72px; height: 72px; margin-bottom: 12px; }
+  table[width], table[width] > tbody, table[width] > tbody > tr, table[width] > tbody > tr > td { display: block; width: auto; max-width: 100%; box-sizing: border-box; }
+  td { padding: 6px; }
+  pre { font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  tt, code { overflow-wrap: anywhere; }
+  table table { display: block; overflow-x: auto; max-width: 100%; }
+  .layout, .layout > tbody, .layout > tbody > tr, .layout > tbody > tr > td { display: block; width: auto; }
+  .layout > tbody > tr > td { margin-bottom: 12px; }
+  .map, .map > tbody, .map > tbody > tr, .map > tbody > tr > td { display: block; width: auto; }
+  #map { width: 100%; height: 460px; }
+  #map.reading { height: calc(100svh - 20px); }
+  .photos img { aspect-ratio: 4 / 3; object-fit: cover; }
+  .desk { display: none; } .mob { display: inline; }
+  .pin { width: 18px !important; height: 18px !important; margin: -9px 0 0 -9px !important; }
+  .map { width: 100%; }
+  .photos, .photos tbody, .photos tr { display: block; }
+  .photos td { display: inline-block; width: calc(50% - 10px); vertical-align: top; padding: 2px; }
+  .photos img { width: 100%; height: auto; }
+  ul { padding-left: 20px; }
+  li { padding: 4px 0; }
+}
+</style>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<!--mtc:head-->
+<meta name="description" content="A quant trading firm at UIUC that trades real money.">
+<link rel="icon" href="/favicon.ico" sizes="32x32">
+<link rel="icon" type="image/png" href="/favicon.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="canonical" href="https://matthtc.com/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Matthiessen Trading Company">
+<meta property="og:title" content="Matthiessen Trading Company">
+<meta property="og:description" content="A quant trading firm at UIUC that trades real money.">
+<meta property="og:url" content="https://matthtc.com/">
+<meta property="og:image" content="https://matthtc.com/img/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#ffffff">
+<style>
+.navbar { font-size: 16px; margin: 0 0 6px; }
+.footer { font-size: 12px; max-width: 680px; margin: 0 auto; }
+.footer p { margin: 6px 0; }
+.eq { overflow-x: auto; overflow-y: hidden; margin: 8px 0; }
+.katex { font-size: 1.08em; }
+.katex-display { margin: 6px 0; }
+@media (max-width: 760px) {
+  .small, .footer { font-size: 14px; }
+  .navbar { line-height: 1.2; margin: 4px 0 10px; }
+  .navbar a, .footer a { display: inline-block; padding: 7px 3px; }
+  .footer p { margin: 2px 0; }
+  .eq { margin: 4px 0; }
+}
+</style>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+<script>
+function mtcFit(root) { (root || document).querySelectorAll('.katex-display > .katex').forEach(function (k) { k.style.fontSize = ''; var r = k.parentNode.clientWidth / k.scrollWidth; if (r < 1) { var px = parseFloat(getComputedStyle(k).fontSize); k.style.fontSize = (px * Math.max(0.6, r * 0.97)).toFixed(2) + 'px'; } }); }
+function mtcMath(el) { if (window.renderMathInElement) { renderMathInElement(el, { delimiters: [{left: '$$', right: '$$', display: true}, {left: '\\(', right: '\\)', display: false}], throwOnError: false }); mtcFit(el); requestAnimationFrame(function () { if (document.fonts) document.fonts.ready.then(function () { mtcFit(el); }); }); setTimeout(function () { mtcFit(el); }, 800); } }
+window.addEventListener('resize', function () { clearTimeout(window._mf); window._mf = setTimeout(function () { mtcFit(); }, 150); });
+document.addEventListener('DOMContentLoaded', function () { mtcMath(document.body); if (document.fonts) document.fonts.ready.then(function () { mtcFit(); }); });
+</script>
+<!--/mtc:head-->
+</head>
+<body>
+<div class="hero"><div class="brand"><img class="logo" src="img/logo.png" width="96" height="96" alt="Matthiessen Trading Company logo"><h1>Matthiessen Trading Company</h1></div></div>
+<center>
+<br>
+<!--mtc:nav-->
+<table class="pitch" width="680" border="1" cellpadding="12" cellspacing="0" bgcolor="#ffffff"><tr><td align="left">
+<p>We're a quant trading firm at UIUC that trades real money.</p>
+<p>We made $6k in 2 days in December 2026.</p>
+<p>We have our own capital in live markets, and a cluster of Mac minis with 512GB of memory running local AI models. If you build a strategy and it holds up on paper, you trade it live with our money and you get a share of what it makes.</p>
+<p>We take new people every semester. Show us something you've built or solve the <a href="puzzles.html">puzzle</a>, then email <a href="mailto:zmb3@illinois.edu">zmb3@illinois.edu</a>. More on <a href="careers.html">how it works</a>.</p>
+</td></tr></table>
+<br>
+<p class="navbar">[ <a href="index.html">Home</a> | <a href="about.html">Who We Are</a> | <a href="research.html">Research</a> | <a href="puzzles.html">Puzzles</a> | <a href="careers.html">Join Us</a> | <a href="contact.html">Contact</a> ]</p>
+<!--/mtc:nav-->
+<table class="layout" id="research" border="0" cellpadding="0" cellspacing="12"><tr>
+<td valign="top">
+<table class="map" border="1" cellpadding="2" cellspacing="0" bgcolor="#ffffff"><tr><td>
+<div id="map"></div>
+<noscript><ul>
+<li><a href="fluid-dynamics.html">Fluid Dynamics</a></li>
+<li><a href="portfolio.html">Portfolio Construction</a></li>
+<li><a href="volatility.html">Volatility</a></li>
+<li><a href="stochastic-calculus.html">Stochastic Calculus</a></li>
+<li><a href="market-making.html">Market Making</a></li>
+<li><a href="microstructure.html">Market Microstructure</a></li>
+<li><a href="execution.html">Optimal Execution</a></li>
+<li><a href="stat-arb.html">Statistical Arbitrage</a></li>
+<li><a href="statistics.html">Statistics &amp; Overfitting</a></li>
+<li><a href="options.html">Options Pricing</a></li>
+<li><a href="probability.html">Probability</a></li>
+<li><a href="compute.html">Compute: Mac minis &amp; Local AI</a></li>
+</ul></noscript>
+</td></tr></table>
+<p class="small">Map of Matthiessen State Park. <span class="desk">Click a pin to zoom in and read the page there.</span><span class="mob">Tap a pin to zoom in and read the page there.</span><br>Map data &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a></p>
+</td>
+<td valign="top">
+<table class="photos" border="0" cellpadding="0" cellspacing="8">
+<tr>
+<td><img src="img/p1.jpg" width="180" alt="Lower Falls"></td>
+<td><img src="img/p2.jpg" width="180" alt="Lower Falls in fall"></td>
+</tr>
+<tr>
+<td><img src="img/p3.jpg" width="180" alt="Matthiessen State Park"></td>
+<td><img src="img/p4.jpg" width="180" alt="Matthiessen State Park"></td>
+</tr>
+<tr>
+<td><img src="img/p5.jpg" width="180" alt="Lower Dells waterfall"></td>
+<td><img src="img/p6.jpg" width="180" alt="Bridge"></td>
+</tr>
+<tr>
+<td><img src="img/p7.png" width="180" alt="Log cabin lookout"></td>
+<td><img src="img/p8.jpg" width="180" alt="Lake Falls"></td>
+</tr>
+</table>
+</td>
+</tr></table>
+<br>
+<hr width="80%" size="3" noshade>
+<p>Founders: <a href="https://andrew.id">andrew.id</a> &amp; <a href="https://zachbas.com">zachbas.com</a></p>
+<!--mtc:footer-->
+<div class="footer">
+<p>[ <a href="index.html">Home</a> | <a href="about.html">Who We Are</a> | <a href="research.html">Research</a> | <a href="puzzles.html">Puzzles</a> | <a href="careers.html">Join Us</a> | <a href="contact.html">Contact</a> ]</p>
+<p><a href="disclosures.html">Disclosures</a> | <a href="privacy.html">Privacy</a> | <a href="disclosures.html#fraud">Fraud and Impersonation Warning</a> | <a href="credits.html">Photo credits</a></p>
+<p>Contact: <a href="mailto:zmb3@illinois.edu">zmb3@illinois.edu</a></p>
+<p>&copy; 2026 Matthiessen Trading Company. All rights reserved.</p>
+<p>This site is provided for informational and educational purposes only. Nothing on it is investment advice, or an offer or solicitation to buy or sell any security or other financial instrument. Matthiessen Trading Company does not accept money from the public.</p>
+</div>
+<!--/mtc:footer-->
+</center>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+var PINS = [{"href": "fluid-dynamics.html", "title": "Fluid Dynamics", "place": "Lake Falls", "lat": 41.2991, "lon": -89.02506, "dir": "right"}, {"href": "portfolio.html", "title": "Portfolio Construction", "place": "Matthiessen Lake", "lat": 41.30027, "lon": -89.02382, "dir": "right"}, {"href": "volatility.html", "title": "Volatility", "place": "Cascade Falls", "lat": 41.297, "lon": -89.02749, "dir": "top"}, {"href": "stochastic-calculus.html", "title": "Stochastic Calculus", "place": "Devil's Paint Box", "lat": 41.29444, "lon": -89.02735, "dir": "left"}, {"href": "market-making.html", "title": "Market Making", "place": "Dells Area", "lat": 41.29582, "lon": -89.02539, "dir": "right"}, {"href": "microstructure.html", "title": "Market Microstructure", "place": "The Fort", "lat": 41.29662, "lon": -89.02634, "dir": "left"}, {"href": "execution.html", "title": "Optimal Execution", "place": "Bluff Trail bridge", "lat": 41.29392, "lon": -89.02846, "dir": "bottom"}, {"href": "stat-arb.html", "title": "Statistical Arbitrage", "place": "Cedar Point", "lat": 41.29736, "lon": -89.02278, "dir": "top"}, {"href": "statistics.html", "title": "Statistics &amp; Overfitting", "place": "Matthiessen Dells Nature Preserve", "lat": 41.29337, "lon": -89.02508, "dir": "right"}, {"href": "options.html", "title": "Options Pricing", "place": "Lower Dells waterfall", "lat": 41.29684, "lon": -89.02158, "dir": "bottom"}, {"href": "probability.html", "title": "Probability", "place": "Bluff Trail", "lat": 41.29544, "lon": -89.01983, "dir": "right"}, {"href": "compute.html", "title": "Compute: Mac minis &amp; Local AI", "place": "Bluff Trail bridge (east)", "lat": 41.29643, "lon": -89.01983, "dir": "right"}];
+var map = L.map('map', { scrollWheelZoom: false, zoomSnap: 0.25 });
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap' }).addTo(map);
+var dot = L.divIcon({ className: 'pin', iconSize: [12, 12] });
+var mapEl = document.getElementById('map');
+var narrow = mapEl.clientWidth < 600;
+var bounds = [], byKey = {};
+PINS.forEach(function (p) {
+  p.key = p.href.replace('.html', '');
+  byKey[p.key] = p;
+  var m = L.marker([p.lat, p.lon], { icon: dot, title: p.place }).addTo(map);
+  p.html = '<a href="#' + p.key + '">' + p.title + '</a><br><small>' + p.place + '</small>';
+  p.marker = m;
+  m.on('click', function () { location.hash = p.key; });
+  bounds.push([p.lat, p.lon]);
+});
+function overview(animate) {
+  if (narrow) map.flyToBounds(bounds, { padding: [30, 30], animate: animate, duration: 1 });
+  else if (animate) map.flyTo([41.29683, -89.0232], 16, { duration: 1 });
+  else map.setView([41.29683, -89.0232], 16);
+}
+if (narrow) map.fitBounds(bounds, { padding: [30, 30] }); else overview(false);
+
+// Labels: each tries its preferred side, then the others, and takes the first spot that
+// overlaps no other label or pin and stays inside the map. If none fits, it is left off
+// (the pin still opens the page). Phones are too tight for labels at all.
+var OFF = { right: [8, 0], left: [-8, 0], top: [0, -8], bottom: [0, 8] };
+function hit(a, b) { return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom; }
+function placeLabels() {
+  PINS.forEach(function (p) { p.marker.unbindTooltip(); });
+  if (narrow) return;
+  var box = mapEl.getBoundingClientRect(), taken = [];
+  PINS.forEach(function (p) {
+    var r = p.marker.getElement().getBoundingClientRect();
+    taken.push({ left: r.left - 2, top: r.top - 2, right: r.right + 2, bottom: r.bottom + 2 });
+  });
+  PINS.forEach(function (p) {
+    var dirs = [p.dir].concat(['right', 'left', 'top', 'bottom'].filter(function (d) { return d !== p.dir; }));
+    for (var i = 0; i < dirs.length; i++) {
+      p.marker.bindTooltip(p.html, { permanent: true, direction: dirs[i], offset: OFF[dirs[i]], interactive: true, className: 'pinlabel' }).openTooltip();
+      var r = p.marker.getTooltip().getElement().getBoundingClientRect();
+      var ok = r.left >= box.left + 2 && r.right <= box.right - 2 && r.top >= box.top + 2 && r.bottom <= box.bottom - 2 &&
+        !taken.some(function (t) { return hit(r, t); });
+      if (ok) { taken.push({ left: r.left - 3, top: r.top - 3, right: r.right + 3, bottom: r.bottom + 3 }); return; }
+      p.marker.unbindTooltip();
+    }
+  });
+}
+placeLabels();
+map.on('zoomend', placeLabels);
+
+// Clicking a page zooms the map into its spot and opens the page there.
+var cache = {}, popup = null, opening = false;
+function pageBody(p) {
+  if (cache[p.key]) return Promise.resolve(cache[p.key]);
+  return fetch(p.href).then(function (r) { return r.text(); }).then(function (t) {
+    var doc = new DOMParser().parseFromString(t, 'text/html');
+    var td = doc.querySelector('table[width] td');
+    return (cache[p.key] = td ? td.innerHTML : '');
+  });
+}
+function open(key) {
+  var p = byKey[key];
+  if (!p) return;
+  opening = true;
+  if (popup) map.closePopup(popup);
+  opening = false;
+  if (narrow && !mapEl.classList.contains('reading')) {
+    mapEl.classList.add('reading');           // phone: the map grows to fill the screen while reading
+    map.invalidateSize();
+    mapEl.scrollIntoView({ block: 'start' });
+  }
+  var w = mapEl.clientWidth, h = mapEl.clientHeight;
+  var body = pageBody(p);
+  map.flyTo([p.lat, p.lon], narrow ? 17 : 18, { duration: 1.2 });
+  map.once('moveend', function () {
+    body.then(function (inner) {
+      if (location.hash.slice(1) !== key) return;   // user moved on meanwhile
+      popup = L.popup({
+        className: 'pagepop', maxWidth: Math.min(560, w - (narrow ? 56 : 50)), minWidth: Math.min(560, w - (narrow ? 56 : 50)),
+        maxHeight: Math.max(240, h - 140), autoPanPadding: narrow ? [8, 8] : [16, 16]
+      })
+        .setLatLng([p.lat, p.lon])
+        .setContent('<h2>' + p.title + '</h2><p class="small">' + p.place + ', Matthiessen State Park &middot; <a href="' + p.href + '">open as a full page</a></p><hr noshade>' + inner + '')
+        .openOn(map);
+      if (window.mtcMath) mtcMath(popup.getElement());
+      mapEl.classList.add('reading');
+    });
+  });
+}
+// Back (browser back, the x, "Back to map", Escape, or a click on the map) zooms out.
+var entered = false;   // true when the open page was reached by a click here, so history.back() pops it
+function back() {
+  if (!location.hash) { if (popup) map.closePopup(popup); return; }
+  if (entered) history.back();
+  else { history.replaceState(null, '', location.pathname); route(); }
+}
+map.on('popupclose', function () {
+  if (opening) return;
+  popup = null;
+  mapEl.classList.remove('reading');
+  map.invalidateSize();
+  overview(true);
+  if (location.hash) back();      // closed with the x or a map click: also drop the hash
+});
+mapEl.addEventListener('click', function (e) {
+  if (e.target.closest && e.target.closest('.backtomap')) { e.preventDefault(); back(); }
+});
+document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && popup) back(); });
+function route() {
+  var key = location.hash.slice(1);
+  if (byKey[key]) open(key);
+  else if (popup) map.closePopup(popup);   // popupclose then zooms out
+}
+window.addEventListener('hashchange', function () { if (location.hash) entered = true; route(); });
+if (byKey[location.hash.slice(1)]) { document.querySelector('.layout').scrollIntoView(); route(); }
+window.addEventListener('resize', function () { map.invalidateSize(); clearTimeout(window._lt); window._lt = setTimeout(placeLabels, 150); });
+</script>
+</body>
+</html>

@@ -755,3 +755,22 @@ is absent. Deflated Sharpe of the best cell counting all 28: 0.98.
 
 Reading: the surprise carries real information, and the result is a broad plateau rather than a
 lucky spike. What still isn't settled is size after costs and survivorship.
+
+## Earnings-announcement premium   status: pre-registered 2026-12-11
+
+**Claim.** Stocks earn abnormal returns in the days around their scheduled earnings
+announcement (Frazzini & Lamont 2008; Barber, De George, Lehavy & Trueman 2013), and the date
+can be predicted from last year's announcement alone, so a book that holds stocks through their
+predicted announcement beats the equal-weight universe after costs.
+
+**Specification (fixed before running).**
+- For every SUE event (kind `sue`, model `edgar`) announced at time A, predict the same
+  quarter's next announcement at A + 364 days (same weekday). Only A is used: no lookahead.
+- Signal `eap` with ts = predicted date - 7 calendar days, 09:00 ET; entry at that day's open
+  (the event-study tool's rule). Holding period 7 trading days, so the position spans the
+  predicted date with a day or two of slack.
+- Liquid universe, equal-weight benchmark, costs = cs-neg half spread with 2 bps floor + 5 bps
+  impact per side (the tool's default). Event values are random tie-breaks; the result read is
+  "long - benchmark (net)" of the calendar-time portfolio (one random half of events) and the
+  pooled mean abnormal return at 1, 3, 5 and 7 days.
+- Pass: long minus benchmark net Sharpe >= 0.5 and t >= 2. Trials: 1 (new family).

@@ -4,6 +4,7 @@ import argparse
 import gzip
 import io
 import json
+import os
 import statistics
 import tempfile
 import threading
@@ -14,13 +15,16 @@ from pathlib import Path
 from unittest import mock
 
 from mtc.commands import edgar as edgar_cmd
-from mtc.edgar import (EdgarClient, EdgarError, EdgarNotFound, RateLimiter, add_cluster_flags,
-                       compute_sue, detect_splits, earnings_events, filings, insider_buys,
-                       match_announcements, parse_form4, quarterly_eps, to_et, write_insider_buys,
-                       write_sue)
+from mtc.edgar import (EdgarCacheMiss, EdgarClient, EdgarError, EdgarNotFound, RateLimiter,
+                       add_cluster_flags, align_announcements, compact_cache, compute_sue,
+                       compute_surge, detect_splits, earnings_events, filings, insider_buys,
+                       match_announcements, parse_form4, quarterly_eps, quarterly_revenue,
+                       revenue_events, to_et, write_insider_buys, write_revenue, write_sue)
+from mtc.edgar import client as client_mod
 from mtc.edgar import tickers as tickers_mod
 from mtc.edgar.earnings import Quarter, eps_facts
 from mtc.edgar.insiders import InsiderBuy, purchases
+from mtc.edgar.revenue import RevQuarter
 from mtc.signals import SignalStore
 
 Q_ENDS = {1: ("01-01", "03-31"), 2: ("04-01", "06-30"), 3: ("07-01", "09-30"), 4: ("10-01", "12-31")}
@@ -198,6 +202,177 @@ class ClientTest(unittest.TestCase):
             self.assertEqual(EdgarClient(self.tmp).user_agent, "env-agent a@b.org")
         with mock.patch.dict("os.environ", clear=True):
             self.assertEqual(EdgarClient(self.tmp).user_agent, "mtc-research admin@example.org")
+
+    # ---- compressed cache, legacy entries, cache-only, compaction ------------------------
+    URL = "https://x.test/a.json"
+
+    def entry(self, c, url=None):
+        """(compressed path, legacy uncompressed path) of a cache entry."""
+        gz = c._path(url or self.URL)
+        return gz, gz.with_suffix("")
+
+    def legacy(self, c, body=b'{"v": "legacy"}', url=None):
+        gz, raw = self.entry(c, url)
+        raw.parent.mkdir(parents=True, exist_ok=True)
+        raw.write_bytes(body)
+        return gz, raw
+
+    def test_entries_are_written_gzipped(self):
+        c, http = client({self.URL: {"v": 1, "pad": "x" * 5000}}, self.tmp)
+        c.get_json(self.URL)
+        gz, raw = self.entry(c)
+        self.assertEqual(gz.suffix, ".gz")
+        self.assertFalse(raw.exists())
+        self.assertLess(gz.stat().st_size, 500)
+        self.assertEqual(json.loads(gzip.decompress(gz.read_bytes()))["v"], 1)
+        self.assertEqual([p.name for p in gz.parent.iterdir()], [gz.name])      # no temp file left
+
+    def test_legacy_uncompressed_entry_is_read_without_fetching(self):
+        c, http = client({}, self.tmp)
+        self.legacy(c)
+        self.assertEqual(c.get_json(self.URL), {"v": "legacy"})
+        self.assertEqual((http.calls, c.cache_hits), ([], 1))
+
+    def test_legacy_entry_respects_max_age_and_is_dropped_on_refetch(self):
+        c, http = client({self.URL: {"v": "new"}}, self.tmp)
+        gz, raw = self.legacy(c)
+        self.assertEqual(c.get_json(self.URL, max_age=3600), {"v": "legacy"})
+        self.assertEqual(c.get_json(self.URL, max_age=-1), {"v": "new"})         # too old: refetched
+        self.assertTrue(gz.exists())
+        self.assertFalse(raw.exists())                                           # the stale copy is gone
+
+    def test_truncated_gz_falls_back_to_the_complete_original(self):
+        # an interrupted compaction can leave a partial .gz next to the original
+        c, http = client({}, self.tmp)
+        gz, raw = self.legacy(c, b'{"v": "original", "pad": "' + b"y" * 4000 + b'"}')
+        gz.write_bytes(gzip.compress(raw.read_bytes())[:40])
+        self.assertEqual(c.get_json(self.URL)["v"], "original")
+        gz.write_bytes(b"\x1f\x8b garbage that is not a gzip stream")
+        self.assertEqual(c.get_json(self.URL)["v"], "original")
+        self.assertEqual(http.calls, [])
+
+    def test_complete_gz_wins_over_a_leftover_original(self):
+        c, http = client({}, self.tmp)
+        gz, raw = self.legacy(c, b'{"v": "leftover"}')
+        gz.write_bytes(gzip.compress(b'{"v": "compressed"}'))
+        self.assertEqual(c.get_json(self.URL), {"v": "compressed"})
+
+    def test_cache_only_serves_any_age_and_never_fetches(self):
+        c, http = client({self.URL: {"v": 1}, "https://x.test/b": {"v": 2}}, self.tmp)
+        c.get_json(self.URL)
+        off = EdgarClient(Path(self.tmp) / "cache", http=http, cache_only=True)
+        self.assertEqual(off.get_json(self.URL, max_age=-1), {"v": 1})           # stale is still served
+        with self.assertRaises(EdgarCacheMiss) as cm:
+            off.get_json("https://x.test/b")
+        self.assertEqual(cm.exception.url, "https://x.test/b")
+        self.assertIsInstance(cm.exception, EdgarError)
+        self.assertEqual((len(http.calls), off.requests), (1, 0))                # only the first client's fetch
+
+    def test_compact_converts_legacy_entries_and_keeps_content_and_age(self):
+        c, http = client({}, self.tmp)
+        body = json.dumps({"rows": list(range(3000))}).encode()
+        gz, raw = self.legacy(c, body)
+        gz2, raw2 = self.legacy(c, b'{"b": 2}', "https://y.test/b.json")
+        os.utime(raw, (1_600_000_000, 1_600_000_000))
+        c.get_json("https://y.test/b.json")                                      # readable before
+        notes = raw.parent / "README.txt"                                        # not a cache entry
+        notes.write_text("hands off")
+        st = compact_cache(c.cache_dir)
+        self.assertEqual((st["entries"], st["converted"], st["errors"]), (2, 2, 0))
+        self.assertEqual(st["bytes_before"], len(body) + 8)
+        self.assertEqual(st["bytes_after"], gz.stat().st_size + gz2.stat().st_size)
+        self.assertLess(st["bytes_after"], st["bytes_before"])
+        self.assertFalse(raw.exists() or raw2.exists())
+        self.assertEqual(gzip.decompress(gz.read_bytes()), body)
+        self.assertEqual(gz.stat().st_mtime, 1_600_000_000)                      # cache age survives
+        self.assertEqual(notes.read_text(), "hands off")
+        self.assertEqual(sorted(p.name for p in gz.parent.iterdir()), sorted([gz.name, notes.name]))
+        self.assertEqual(c.get_json(self.URL), {"rows": list(range(3000))})
+        self.assertEqual(http.calls, [])
+        again = compact_cache(c.cache_dir)                                       # nothing left to do
+        self.assertEqual((again["converted"], again["unchanged"]), (0, 2))
+        self.assertEqual(again["bytes_before"], again["bytes_after"])
+
+    def test_compact_interrupted_at_any_point_loses_nothing(self):
+        body = json.dumps({"rows": list(range(3000))}).encode()
+        real_replace, real_fsync = os.replace, os.fsync
+
+        def die(*a, **k):
+            raise KeyboardInterrupt
+
+        for label, patch in (("while writing the .gz", mock.patch.object(client_mod.os, "fsync", die)),
+                             ("before the rename", mock.patch.object(client_mod.os, "replace", die)),
+                             ("after the rename, before deleting the original",
+                              mock.patch.object(Path, "unlink", die))):
+            with self.subTest(label), tempfile.TemporaryDirectory() as tmp:
+                c, http = client({}, tmp)
+                gz, raw = self.legacy(c, body)
+                with patch, self.assertRaises(KeyboardInterrupt):
+                    compact_cache(c.cache_dir)
+                self.assertEqual(raw.read_bytes(), body)                         # original untouched
+                self.assertEqual(c.get(self.URL), body)                          # entry still readable
+                st = compact_cache(c.cache_dir)                                  # the re-run finishes
+                self.assertEqual(st["errors"], 0)
+                self.assertEqual(st["converted"] + st["duplicates"], 1)
+                self.assertFalse(raw.exists())
+                self.assertEqual([p.name for p in gz.parent.iterdir()], [gz.name])
+                self.assertEqual(c.get(self.URL), body)
+                self.assertEqual(http.calls, [])
+        self.assertIs(os.replace, real_replace)
+        self.assertIs(os.fsync, real_fsync)
+
+    def test_compact_rebuilds_a_partial_gz_and_keeps_a_complete_one(self):
+        c, http = client({}, self.tmp)
+        body = b'{"v": "original", "pad": "' + b"z" * 4000 + b'"}'
+        gz, raw = self.legacy(c, body)
+        gz.write_bytes(gzip.compress(body)[:30])                                 # partial: original wins
+        gz2, raw2 = self.legacy(c, b'{"v": "leftover"}', "https://x.test/b.json")
+        gz2.write_bytes(gzip.compress(b'{"v": "compressed"}'))                   # complete: .gz wins
+        st = compact_cache(c.cache_dir)
+        self.assertEqual((st["converted"], st["duplicates"], st["errors"]), (1, 1, 0))
+        self.assertEqual(c.get(self.URL), body)
+        self.assertEqual(c.get_json("https://x.test/b.json"), {"v": "compressed"})
+        self.assertFalse(raw.exists() or raw2.exists())
+
+    def test_compact_recompress_shrinks_old_gz_and_skips_corrupt_ones(self):
+        c, http = client({}, self.tmp)
+        body = json.dumps({"rows": [{"end": f"2020-{i % 12 + 1:02d}-28", "val": i * 37} for i in range(4000)]}).encode()
+        gz, _ = self.entry(c)
+        gz.parent.mkdir(parents=True)
+        gz.write_bytes(gzip.compress(body, 1))
+        os.utime(gz, (1_600_000_000, 1_600_000_000))
+        bad, _ = self.entry(c, "https://x.test/bad.json")
+        bad.write_bytes(b"\x1f\x8b not gzip")
+        tmp_old = gz.with_name(gz.name + ".1.2.tmp")
+        tmp_old.write_bytes(b"half")
+        os.utime(tmp_old, (1_600_000_000, 1_600_000_000))
+        tmp_new = gz.with_name(gz.name + ".3.4.tmp")                             # maybe a live writer's
+        tmp_new.write_bytes(b"half")
+        before = gz.stat().st_size
+        st = compact_cache(c.cache_dir)                                          # default: .gz left alone
+        self.assertEqual((st["recompressed"], gz.stat().st_size), (0, before))
+        st = compact_cache(c.cache_dir, recompress=True)
+        self.assertEqual((st["recompressed"], st["errors"], st["tmp_removed"]), (1, 1, 0))
+        self.assertLess(gz.stat().st_size, before)
+        self.assertEqual(st["bytes_before"] - st["bytes_after"], before - gz.stat().st_size)
+        self.assertEqual(gz.stat().st_mtime, 1_600_000_000)
+        self.assertEqual(c.get(self.URL), body)
+        self.assertTrue(bad.exists() and tmp_new.exists())
+        self.assertFalse(tmp_old.exists())
+
+    def test_cli_compact_reports_bytes(self):
+        c, http = client({}, self.tmp)
+        gz, raw = self.legacy(c, json.dumps({"rows": list(range(3000))}).encode())
+        size = raw.stat().st_size
+        a = argparse.ArgumentParser()
+        edgar_cmd.register(a.add_subparsers(), Path(self.tmp))
+        args = a.parse_args(["edgar-compact", "--cache", str(c.cache_dir)])
+        out = io.StringIO()
+        with redirect_stdout(out):
+            args.fn(args)
+        self.assertIn("1 entries: 1 converted to .gz", out.getvalue())
+        self.assertIn(f"bytes before {size:,}", out.getvalue())
+        self.assertIn(f"after {gz.stat().st_size:,}", out.getvalue())
 
     def test_retries_429_and_5xx_then_gives_up(self):
         naps = []
@@ -518,6 +693,320 @@ class PipelineTest(unittest.TestCase):
         self.assertIn("2017-03-31", out.getvalue())
         self.assertIn("2017-04-27 16:05 8-K", out.getvalue())
         self.assertEqual(len(SignalStore(db).query("TEST", "sue", datetime(2017, 1, 1), datetime(2018, 1, 1))), 1)
+
+
+def rev_json(by_tag, unit="USD", eps_rows=None):
+    """{tag: rows} -> companyfacts with revenue facts (and optionally diluted EPS rows)."""
+    gaap = {tag: {"label": tag, "description": "", "units": {unit: rows}} for tag, rows in by_tag.items()}
+    if eps_rows is not None:
+        gaap["EarningsPerShareDiluted"] = {"label": "EPS", "description": "", "units": {"USD/shares": eps_rows}}
+    return {"cik": 1, "entityName": "Test Co", "facts": {"us-gaap": gaap}}
+
+
+CONTRACT = "RevenueFromContractWithCustomerExcludingAssessedTax"
+
+
+class RevenueTest(unittest.TestCase):
+    def quarters(self, by_tag, **kw):
+        return {q.period_end.isoformat(): q for q in quarterly_revenue(rev_json(by_tag, **kw))}
+
+    def test_q4_is_fy_minus_three_quarters(self):
+        q = self.quarters({"Revenues": series([100e6, 110e6, 120e6, 170e6])})
+        self.assertEqual(list(q), ["2015-03-31", "2015-06-30", "2015-09-30", "2015-12-31"])
+        q4 = q["2015-12-31"]
+        self.assertEqual((q4.revenue, q4.derived, q4.q4_method, q4.form), (170e6, True, "3q", "10-K"))
+        self.assertEqual((q4.filed, q4.tag), (date(2016, 2, 20), "Revenues"))
+        self.assertEqual((q["2015-06-30"].revenue, q["2015-06-30"].derived), (110e6, False))
+
+    def test_q4_from_nine_month_figure_when_a_quarter_is_missing(self):
+        rows = [qfact(2015, 1, 100e6), qfact(2015, 3, 120e6),
+                fact("2015-01-01", "2015-06-30", 210e6, "2015-08-05"),            # 6M: not a quarter, not 9M
+                fact("2015-01-01", "2015-09-30", 330e6, "2015-11-05"), fyfact(2015, 500e6)]
+        q = self.quarters({"Revenues": rows})
+        self.assertEqual(list(q), ["2015-03-31", "2015-09-30", "2015-12-31"])     # YTD facts are not quarters
+        self.assertEqual((q["2015-12-31"].revenue, q["2015-12-31"].q4_method), (170e6, "9m"))
+
+    def test_q4_not_derived_without_nine_months_on_file(self):
+        rows = [qfact(2015, 1, 100e6), qfact(2015, 3, 120e6), fyfact(2015, 500e6)]
+        self.assertEqual(list(self.quarters({"Revenues": rows})), ["2015-03-31", "2015-09-30"])
+        late = [qfact(2015, 1, 100e6), qfact(2015, 2, 110e6), qfact(2015, 3, 120e6, filed="2016-05-05"),
+                fyfact(2015, 500e6)]                                              # Q3 filed after the 10-K
+        self.assertNotIn("2015-12-31", self.quarters({"Revenues": late}))
+
+    def test_reported_q4_is_used_as_is(self):
+        rows = series([100e6, 110e6, 120e6, 170e6]) + [qfact(2015, 4, 171e6, filed="2016-02-20", form="10-K")]
+        q4 = self.quarters({"Revenues": rows})["2015-12-31"]
+        self.assertEqual((q4.revenue, q4.derived, q4.q4_method), (171e6, False, ""))
+
+    def test_long_fourth_quarter_is_derived(self):
+        # 12-12-12-16 week fiscal year (COST): Q4 is 112 days, too long to be a "quarter" fact
+        rows = [fact("2014-09-01", "2014-11-23", 27e9, "2014-12-17"), fact("2014-11-24", "2015-02-15", 27e9, "2015-03-11"),
+                fact("2015-02-16", "2015-05-10", 26e9, "2015-06-03"),
+                fact("2014-09-01", "2015-08-30", 116e9, "2015-10-14", form="10-K")]
+        q4 = self.quarters({"Revenues": rows})["2015-08-30"]
+        self.assertEqual((q4.revenue, q4.derived), (36e9, True))
+
+    def test_first_filed_value_wins_over_restatement(self):
+        rows = series([100e6, 110e6, 120e6, 170e6]) + [
+            qfact(2015, 1, 90e6, filed="2016-05-05", accn="restated"),            # comparative in next year's 10-Q
+            qfact(2016, 1, 130e6)]
+        q = self.quarters({"Revenues": rows})
+        self.assertEqual((q["2015-03-31"].revenue, q["2015-03-31"].filed), (100e6, date(2015, 5, 5)))
+        self.assertEqual(q["2015-12-31"].revenue, 170e6)                          # Q4 still from first-filed parts
+
+    def test_tag_fallback_is_per_period(self):
+        q = self.quarters({"SalesRevenueNet": [qfact(2016, 1, 100e6), qfact(2016, 2, 110e6)],
+                           CONTRACT: [qfact(2016, 3, 120e6)],
+                           "RevenuesNetOfInterestExpense": [qfact(2017, 1, 130e6)]})
+        self.assertEqual([(k, v.tag, v.revenue) for k, v in q.items()],
+                         [("2016-03-31", "SalesRevenueNet", 100e6), ("2016-06-30", "SalesRevenueNet", 110e6),
+                          ("2016-09-30", CONTRACT, 120e6), ("2017-03-31", "RevenuesNetOfInterestExpense", 130e6)])
+
+    def test_tag_that_reported_the_period_first_wins(self):
+        # filed under the old tag first, re-reported a year later under the new one (restated)
+        q = self.quarters({CONTRACT: [qfact(2017, 1, 95e6, filed="2018-05-05")],
+                           "SalesRevenueNet": [qfact(2017, 1, 100e6)]})
+        self.assertEqual((q["2017-03-31"].tag, q["2017-03-31"].revenue), ("SalesRevenueNet", 100e6))
+
+    def test_same_filing_tie_goes_to_the_earlier_tag_in_the_list(self):
+        q = self.quarters({CONTRACT: [qfact(2019, 1, 80e6)], "Revenues": [qfact(2019, 1, 100e6)],
+                           "SalesRevenueGoodsNet": [qfact(2019, 1, 60e6)]})
+        self.assertEqual((q["2019-03-31"].tag, q["2019-03-31"].revenue), ("Revenues", 100e6))
+
+    def test_q4_uses_one_tag_for_the_year_and_its_quarters(self):
+        # total revenues and a contract-revenue subset side by side: never subtract one from the other
+        total, part = [100e6, 110e6, 120e6, 170e6], [80e6, 85e6, 90e6, 95e6]
+        q = self.quarters({CONTRACT: series(part), "Revenues": series(total)})
+        self.assertEqual((q["2015-12-31"].revenue, q["2015-12-31"].tag, q["2015-12-31"].q4_method),
+                         (170e6, "Revenues", "3q"))
+        # the year is only tagged as contract revenue: its own quarters are used, not the totals
+        q = self.quarters({CONTRACT: series(part), "Revenues": series(total)[:3]})
+        self.assertEqual((q["2015-12-31"].revenue, q["2015-12-31"].tag, q["2015-09-30"].tag),
+                         (95e6, CONTRACT, "Revenues"))
+
+    def test_q4_across_a_tag_change_is_flagged(self):
+        q = self.quarters({"SalesRevenueNet": series([100e6, 110e6, 120e6]), "Revenues": [fyfact(2015, 500e6)]})
+        q4 = q["2015-12-31"]
+        self.assertEqual((q4.revenue, q4.tag, q4.q4_method), (170e6, "Revenues", "3q-mixed"))
+
+    def test_negative_derived_q4_is_dropped(self):
+        # the 10-K's year excludes a business that the 10-Qs still included
+        q = self.quarters({"Revenues": series([100e6, 110e6, 120e6]) + [fyfact(2015, 300e6)]})
+        self.assertEqual(list(q), ["2015-03-31", "2015-06-30", "2015-09-30"])
+
+    def test_only_usd_duration_facts_count(self):
+        self.assertEqual(self.quarters({"Revenues": series([1e6, 1e6, 1e6, 1e6])}, unit="EUR"), {})
+        rows = [{"end": "2015-03-31", "val": 5e6, "filed": "2015-05-05", "accn": "a", "form": "10-Q"},   # instant
+                {"start": "2015-01-01", "end": "2015-03-31", "val": None, "filed": "2015-05-05"},
+                qfact(2015, 2, 110e6)]
+        self.assertEqual(list(self.quarters({"Revenues": rows})), ["2015-06-30"])
+
+    def test_period_seen_only_as_comparative_is_history_not_an_event(self):
+        rows = [qfact(2015, 1, 100e6, filed="2016-05-05"), qfact(2016, 1, 130e6)]
+        q = quarterly_revenue(rev_json({"Revenues": rows}))
+        self.assertEqual([x.backfilled for x in q], [True, False])
+        match_announcements(q, [])
+        self.assertEqual([x.announced is None for x in q], [True, False])
+
+
+class SurgeTest(unittest.TestCase):
+    #       2015 (base)       2016: yoy +10 +20 +10 +30     2017: +20 +50 ...
+    REV = [100, 100, 100, 100, 110, 120, 110, 130, 130, 170, 120, 160]
+
+    def events(self, rev, extra=()):
+        q = quarterly_revenue(rev_json({"Revenues": series([v * 1e6 for v in rev]) + list(extra)}))
+        match_announcements(q, [])
+        return compute_surge("TEST", 1, q)
+
+    def test_needs_four_prior_differences(self):
+        ev = self.events(self.REV)
+        self.assertEqual([e.period_end for e in ev][:2], [date(2015, 3, 31), date(2015, 6, 30)])
+        self.assertTrue(all(e.surge is None for e in ev[:8]))                    # 4 base + 4 differences
+        self.assertEqual([e.n_hist for e in ev[4:9]], [0, 1, 2, 3, 4])
+        self.assertIsNone(ev[3].ue)                                              # no year-ago quarter yet
+        self.assertEqual(ev[7].ue, 30e6)                                         # difference exists, no std yet
+        self.assertIsNotNone(ev[8].surge)
+
+    def test_value_matches_hand_calculation(self):
+        ev = self.events(self.REV)
+        e = ev[8]                                                                # 2017 Q1: 130 vs 110
+        self.assertEqual((e.revenue, e.revenue_lag4, e.ue, e.tag_lag4), (130e6, 110e6, 20e6, "Revenues"))
+        sd = statistics.stdev([10e6, 20e6, 10e6, 30e6])
+        self.assertAlmostEqual(e.ue_std, sd)
+        self.assertAlmostEqual(e.surge, 20e6 / sd)
+        self.assertAlmostEqual(ev[9].surge, 50e6 / statistics.stdev([10e6, 20e6, 10e6, 30e6, 20e6]))
+        self.assertTrue(ev[11].derived)                                          # Q4 = FY - 9M feeds the same math
+        self.assertAlmostEqual(ev[11].surge, 30e6 / statistics.stdev([10e6, 20e6, 10e6, 30e6, 20e6, 50e6, 10e6]))
+
+    def test_history_window_is_the_previous_eight_quarters(self):
+        rev = [100, 100, 100, 100, 110, 120, 110, 130, 130, 170, 120, 160, 150, 180, 150, 170, 170]
+        e = self.events(rev)[-1]                                                 # 2019 Q1
+        prev8 = [rev[i] - rev[i - 4] for i in range(8, 16)]
+        self.assertEqual(e.n_hist, 8)
+        self.assertAlmostEqual(e.surge, (170 - 150) / statistics.stdev(prev8))   # scale-invariant
+
+    def test_growth_surprise_matches_hand_calculation(self):
+        ev = self.events(self.REV)
+        e = ev[8]
+        g = [0.10, 0.20, 0.10, 0.30]                                             # 2016 growth rates
+        self.assertAlmostEqual(e.growth, 130 / 110 - 1)
+        self.assertAlmostEqual(e.growth_mean, statistics.fmean(g))
+        self.assertAlmostEqual(e.growth_surprise, (130 / 110 - 1 - statistics.fmean(g)) / statistics.stdev(g))
+        g = [0.20, 0.10, 0.30, 130 / 110 - 1]                                    # the window is 4, not 8
+        self.assertAlmostEqual(ev[9].growth_surprise, (170 / 120 - 1 - statistics.fmean(g)) / statistics.stdev(g))
+        self.assertTrue(all(x.growth_surprise is None for x in ev[:8]))
+        self.assertEqual([x.n_growth for x in ev[4:9]], [0, 1, 2, 3, 4])
+
+    def test_growth_surprise_needs_all_four_and_positive_year_ago_revenue(self):
+        rev = list(self.REV)
+        rev[4] = 0                                                               # 2016 Q1 revenue of zero
+        ev = self.events(rev + [150, 160])
+        self.assertAlmostEqual(ev[4].growth, -1.0)                               # 0 vs 100 is a valid rate
+        self.assertIsNone(ev[8].growth)                                          # 2017 Q1: year-ago is 0
+        self.assertIsNone(ev[8].growth_surprise)
+        self.assertIsNotNone(ev[8].surge)                                        # the USD version still works
+        for i in (9, 10, 11, 12):                                                # 2017 Q1's rate is in their window
+            self.assertEqual((ev[i].n_growth, ev[i].growth_surprise), (3, None))
+        self.assertEqual(ev[13].n_growth, 4)                                     # 2018 Q2: four clean rates again
+        self.assertIsNotNone(ev[13].growth_surprise)
+
+    def test_uses_only_the_past(self):
+        base = self.events(self.REV)
+        changed = self.events(self.REV[:10] + [999, 5])
+        for a, b in zip(base[:10], changed[:10]):
+            self.assertEqual((a.surge, a.growth_surprise, a.ue), (b.surge, b.growth_surprise, b.ue))
+        self.assertNotEqual(base[10].surge, changed[10].surge)
+
+    def test_later_restatement_does_not_change_surge(self):
+        restated = [qfact(2016, q, 50e6, filed=f"2017-{m}-05", accn=f"r{q}") for q, m in ((1, "05"), (2, "08"))]
+        base, again = self.events(self.REV), self.events(self.REV, restated)
+        self.assertEqual([e.surge for e in base], [e.surge for e in again])
+        self.assertEqual([e.growth_surprise for e in base], [e.growth_surprise for e in again])
+
+    def test_fact_filed_after_the_quarter_is_not_in_its_history(self):
+        # 2016 Q1 first appears as a comparative in the 2017 Q1 10-Q, filed after 2016 Q4's report
+        rows = series([v * 1e6 for v in self.REV])
+        rows = [r for r in rows if not (r["end"] == "2016-03-31" and r["start"] == "2016-01-01")]
+        rows.append(qfact(2016, 1, 110e6, filed="2017-05-05"))
+        q = quarterly_revenue(rev_json({"Revenues": rows}))
+        match_announcements(q, [])
+        ev = {e.period_end: e for e in compute_surge("TEST", 1, q)}
+        self.assertNotIn(date(2016, 3, 31), ev)                                  # backfilled: no event
+        self.assertEqual(ev[date(2016, 9, 30)].n_hist, 1)                        # only 2016 Q2 before it
+        self.assertEqual(ev[date(2017, 3, 31)].revenue_lag4, 110e6)              # on file by then: usable
+
+    def test_flat_history_gives_no_surge(self):
+        ev = self.events([100, 100, 100, 100, 110, 110, 110, 110, 130])
+        self.assertEqual((ev[-1].n_hist, ev[-1].surge, ev[-1].growth_surprise), (4, None, None))
+        self.assertAlmostEqual(ev[-1].growth_mean, 0.10)
+
+
+class RevenuePipelineTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        subs = [("acc-2017-05-05", "10-Q", "2017-05-05", "2017-05-05T12:00:00.000Z", "", "q.htm"),
+                ("pr-1", "8-K", "2017-04-27", "2017-04-27T20:05:10.000Z", "2.02,9.01", "pr.htm"),
+                ("acc-2017-02-20", "10-K", "2017-02-20", "2017-02-20T22:15:00.000Z", "", "k.htm")]
+        facts = rev_json({"SalesRevenueNet": series([v * 1e6 for v in SurgeTest.REV[:9]])},
+                         eps_rows=series(SueTest.EPS[:9]))
+        self.routes = {
+            "https://data.sec.gov/api/xbrl/companyfacts/CIK0000000001.json": facts,
+            "https://data.sec.gov/submissions/CIK0000000001.json": sub_json(subs),
+            "https://www.sec.gov/files/company_tickers.json":
+                {"0": {"cik_str": 1, "ticker": "TEST", "title": "Test Co"},
+                 "1": {"cik_str": 2, "ticker": "COLD", "title": "Never Fetched Co"}},
+            "https://www.sec.gov/files/company_tickers_exchange.json":
+                {"fields": ["cik", "name", "ticker", "exchange"], "data": [[1, "Test Co", "TEST", "Nasdaq"]]},
+        }
+
+    def test_surge_and_sue_share_the_announcement_time(self):
+        c, http = client(self.routes, self.tmp)
+        sue = {e.period_end: e for e in earnings_events(c, "TEST", 1, date(2017, 1, 1))}
+        ev = revenue_events(c, "TEST", 1, date(2017, 1, 1))
+        self.assertEqual([e.period_end for e in ev], [date(2016, 12, 31), date(2017, 3, 31)])
+        for e in ev:
+            self.assertEqual((e.announced, e.source), (sue[e.period_end].announced, sue[e.period_end].source))
+            self.assertEqual(e.announce_from, "eps")
+        self.assertEqual((ev[1].announced, ev[1].source), (datetime(2017, 4, 27, 16, 5, 10), "8-K"))
+        store = SignalStore(":memory:")
+        write_sue(store, sue.values(), latency_minutes=5)
+        self.assertEqual(write_revenue(store, ev, latency_minutes=5), (1, 1))
+        ts = datetime(2017, 4, 27, 16, 10, 10)                                   # acceptance + 5 min
+        rows = {k: store.query("TEST", k, datetime(2017, 1, 1), ts) for k in ("sue", "surge", "rev_growth_surprise")}
+        self.assertEqual([r[0][0] for r in rows.values()], [ts, ts, ts])
+        self.assertEqual(store.query("TEST", "surge", datetime(2017, 1, 1), ts - timedelta(seconds=1)), [])
+        _, value, meta = rows["surge"][0]
+        self.assertAlmostEqual(value, ev[1].surge)
+        self.assertEqual({k: meta[k] for k in ("revenue", "revenue_lag4", "tag", "tag_lag4", "period_end", "ue", "n_hist")},
+                         {"revenue": 130e6, "revenue_lag4": 110e6, "tag": "SalesRevenueNet",
+                          "tag_lag4": "SalesRevenueNet", "period_end": "2017-03-31", "ue": 20e6, "n_hist": 4})
+        _, value, meta = rows["rev_growth_surprise"][0]
+        self.assertAlmostEqual(value, ev[1].growth_surprise)
+        self.assertAlmostEqual(meta["growth"], 130 / 110 - 1, places=6)
+        self.assertEqual((meta["n_growth"], meta["tag"]), (4, "SalesRevenueNet"))
+        self.assertEqual(write_revenue(store, ev), (1, 1))                       # idempotent
+        self.assertEqual(store.count(), (0, 3))
+
+    def test_revenue_without_eps_is_matched_by_the_same_rules(self):
+        q = [RevQuarter(date(2017, 3, 31), 130e6, date(2017, 5, 5), "acc-q", "10-Q", "Revenues"),
+             RevQuarter(date(2017, 6, 30), 140e6, date(2017, 8, 4), "acc-q2", "10-Q", "Revenues")]
+        eps = [Quarter(date(2017, 6, 30), 1.0, date(2017, 8, 4), "acc-q2", "10-Q", "EarningsPerShareDiluted",
+                       announced=datetime(2017, 7, 27, 8, 0), source="8-K", announce_accession="pr-2", n_releases=2)]
+        fl = [filing("pr-1", "8-K", datetime(2017, 4, 27, 16, 5), "2.02"),
+              filing("acc-q", "10-Q", datetime(2017, 5, 5, 8, 0)),
+              filing("pr-2a", "8-K", datetime(2017, 7, 20, 16, 5), "2.02"),
+              filing("pr-2", "8-K", datetime(2017, 7, 27, 8, 0), "2.02"),
+              filing("acc-q2", "10-Q", datetime(2017, 8, 4, 8, 0))]
+        align_announcements(q, eps, fl)
+        self.assertEqual((q[0].announced, q[0].source, q[0].announce_from),
+                         (datetime(2017, 4, 27, 16, 5), "8-K", "revenue"))
+        self.assertEqual((q[1].announced, q[1].announce_accession, q[1].n_releases, q[1].announce_from),
+                         (datetime(2017, 7, 27, 8, 0), "pr-2", 2, "eps"))
+        # revenue first filed after the EPS (an amended report): it keeps its own, later, time
+        q = [RevQuarter(date(2017, 6, 30), 140e6, date(2017, 8, 20), "acc-q2a", "10-Q/A", "Revenues")]
+        align_announcements(q, eps, fl + [filing("acc-q2a", "10-Q/A", datetime(2017, 8, 20, 9, 0))])
+        self.assertEqual((q[0].announce_from, q[0].announced >= eps[0].announced), ("revenue", True))
+
+    def test_cli_revenue_reads_only_the_cache(self):
+        c, http = client(self.routes, self.tmp)
+        cache = str(c.cache_dir)
+        revenue_events(c, "TEST", 1)                                             # warm the cache
+        tickers_mod.load(c)
+        a = argparse.ArgumentParser()
+        edgar_cmd.register(a.add_subparsers(), Path(self.tmp))
+        db = str(Path(self.tmp) / "sig.db")
+
+        def no_network(url, headers):
+            raise AssertionError(f"network used for {url}")
+
+        with mock.patch("mtc.edgar.client.urllib_fetch", no_network):
+            args = a.parse_args(["edgar-revenue", "--symbols", "test,COLD,NOPE", "--signals-db", db,
+                                 "--cache", cache, "--workers", "1", "--start", "2015-01-01", "--verbose"])
+            args.state = self.tmp
+            out = io.StringIO()
+            with redirect_stdout(out):
+                args.fn(args)
+            text = out.getvalue()
+            self.assertIn("9 quarters -> 1 surge + 1 rev_growth_surprise signals for 1/3 symbols", text)
+            self.assertIn("1 not in SEC ticker list, 1 not cached, 0 failed", text)
+            self.assertIn("COLD    not cached: https://data.sec.gov/api/xbrl/companyfacts/CIK0000000002.json", text)
+            self.assertRegex(text, r"SalesRevenueNet\s+1\s+100.0%")
+            args = a.parse_args(["edgar-show", "TEST", "--revenue", "--cache-only", "--cache", cache])
+            args.state = self.tmp
+            out = io.StringIO()
+            with redirect_stdout(out):
+                args.fn(args)
+            self.assertIn("2017-04-27 16:05 8-K", out.getvalue())
+            self.assertIn("Q4=FY-9M(3q)", out.getvalue())
+            args = a.parse_args(["edgar-sue", "--symbols", "COLD", "--signals-db", db, "--cache", cache, "--cache-only"])
+            args.state = self.tmp
+            out = io.StringIO()
+            with redirect_stdout(out):
+                args.fn(args)
+            self.assertIn("COLD    FAILED", out.getvalue())
+        store = SignalStore(db)
+        self.assertEqual(len(store.query("TEST", "surge", datetime(2017, 1, 1), datetime(2018, 1, 1))), 1)
+        self.assertEqual(len(store.query("TEST", "rev_growth_surprise", datetime(2017, 1, 1), datetime(2018, 1, 1))), 1)
 
 
 class InsiderTest(unittest.TestCase):

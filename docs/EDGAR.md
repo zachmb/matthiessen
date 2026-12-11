@@ -1,4 +1,4 @@
-# EDGAR data: earnings surprises and insider buying
+# EDGAR data: earnings surprises, revenue surprises and insider buying
 
 Free data from SEC EDGAR, turned into signals that strategies read with `ctx.signals()`.
 Code is in `mtc/edgar/`, commands in `mtc/commands/edgar.py`, tests in `tests/test_edgar.py`.
@@ -10,16 +10,25 @@ Code is in `mtc/edgar/`, commands in `mtc/commands/edgar.py`, tests in `tests/te
     mtc edgar-show AAPL                       # quarterly EPS / SUE / announcement table, to eyeball
     mtc edgar-sue --symbols AAPL,MSFT         # or --symbols-file tickers.txt
     mtc edgar-insiders --symbols CROX,POOL --start 2022-01-01 --max-filings 200
+    mtc edgar-revenue --symbols-file tickers.txt --signals-db PATH --workers 6   # cache only, no network
+    mtc edgar-show AAPL --revenue             # quarterly revenue / SURGE / growth-surprise table
+    mtc edgar-compact [--cache DIR] [--recompress]    # one-off cache compaction, see below
 
 Options: `--start` (default 2012-01-01), `--cache DIR` (default `engine/data/edgar`, gitignored),
-`--signals-db PATH` (default `<state>/signals.db`), `--workers 4`, `--max-rps 8`, `--latency-min 5`.
-`edgar-insiders` also takes `--end`.
+`--signals-db PATH` (default `<state>/signals.db`), `--workers 4`, `--max-rps 8`, `--latency-min 5`,
+`--cache-only` (never use the network; a symbol whose data is not cached fails or is skipped).
+`edgar-insiders` also takes `--end`. `edgar-revenue` is cache-only unless `--fetch` is given
+(it reads the companyfacts and submissions that `edgar-sue` already downloaded; run it with the
+same `--start` as `edgar-sue`), uses worker processes rather than threads, and takes `--verbose`
+for one line per symbol.
 
 ## Signals written
 
 | kind | one per | ts | value | meta |
 |---|---|---|---|---|
 | `sue` | company-quarter | announcement time + latency | SUE | eps, eps_lag4, period_end, source, form, ue, ue_std, n_hist, derived_q4, n_releases |
+| `surge` | company-quarter | same as that quarter's `sue` | SURGE | revenue, revenue_lag4, tag, tag_lag4, period_end, source, form, ue, ue_std, n_hist, derived_q4, q4_method, n_releases, announced, announce_from |
+| `rev_growth_surprise` | company-quarter | same | standardized growth surprise | revenue, revenue_lag4, growth, growth_mean, growth_std, n_growth, plus the same tag/period/source fields |
 | `insider_buy` | Form 4 with purchases | acceptance time + latency | dollars bought | owner, title, is_officer, is_director, is_ten_pct, shares, price, cluster, n_insiders_30d, accession |
 
 `ts` is when the information could first be acted on, never earlier. Times are naive
@@ -65,6 +74,65 @@ IPAR files a sales release before nearly every earnings release). The EPS we att
 final number, so stamping it at the pre-announcement would be lookahead. `n_releases > 1`
 marks those quarters; `match_announcements(..., pick="first")` gives the other behaviour.
 
+## How revenue surprise is built
+
+Code: `mtc/edgar/revenue.py`. Same point-in-time rules as EPS, on revenue in USD.
+
+1. **Revenue** per period is the first-filed value under whichever of these us-gaap tags
+   reported the period first (same filing: the earlier one in this list): `Revenues`,
+   `RevenueFromContractWithCustomerExcludingAssessedTax`,
+   `RevenueFromContractWithCustomerIncludingAssessedTax`, `SalesRevenueNet`,
+   `SalesRevenueGoodsNet`, `RevenuesNetOfInterestExpense`. Quarters are facts of 80–100 days.
+2. **Q4 = FY − first nine months** when the 10-K has no fourth quarter (which may then be up
+   to 125 days long, like COST's 16 weeks). The year and its parts use one tag: the three
+   quarters under the FY's tag (`q4_method` `3q`), else a nine-month year-to-date fact under
+   that tag (`9m`), else the three quarters whatever their tags (`3q-mixed`). A derived
+   quarter that comes out negative is dropped (the 10-K restated the year).
+3. **Announcement time** is copied from the same quarter's EPS, so `surge` and `sue` have the
+   same `ts`. A revenue quarter with no EPS quarter (or first filed after it) is matched
+   against the 8-K list by the same code (`announce_from` = `eps` or `revenue`).
+4. **`surge`** (Jegadeesh & Livnat 2006): (Rev − Rev four quarters earlier) / stdev of that
+   difference over the previous 8 quarters, at least 4 needed.
+5. **`rev_growth_surprise`** (scale-free): g = Rev / Rev four quarters earlier − 1;
+   value = (g − mean of the previous 4 quarters' g) / their stdev. All 4 are required, each
+   needs a positive year-ago revenue.
+
+Run of 2026-12-11 on `data/research/candidates.txt` (5,624 symbols, `--start 2010-01-01`,
+cache only, 26 s with 6 workers): 148,973 announced quarters → 132,707 `surge` and 126,607
+`rev_growth_surprise` signals for 3,380 companies. 247 symbols had no cached data and 1,622
+had no quarterly USD revenue under these tags. Tag that won, per `surge` signal:
+
+| tag | signals | share |
+|---|---|---|
+| Revenues | 59,555 | 44.9% |
+| RevenueFromContractWithCustomerExcludingAssessedTax | 43,465 | 32.8% |
+| SalesRevenueNet | 17,001 | 12.8% |
+| RevenueFromContractWithCustomerIncludingAssessedTax | 7,792 | 5.9% |
+| SalesRevenueGoodsNet | 4,408 | 3.3% |
+| RevenuesNetOfInterestExpense | 486 | 0.4% |
+
+85.9% of those quarters were reported directly, 13.5% are Q4 by `3q`, 0.5% by `9m`, 0.1% by
+`3q-mixed`. In 7.8% the quarter and its year-ago quarter use different tags (`tag` vs
+`tag_lag4`), mostly around the 2018 switch to the ASC 606 tags. Against `sue`: 118,190 of
+146,733 SUE quarters (80.5%) also have a `surge`, all but 7 with the identical `ts`; 3,169 of
+3,641 SUE companies have at least one; 14,517 `surge` quarters have no SUE.
+
+Limits specific to revenue:
+
+- **Banks, insurers, REITs and pre-revenue companies are mostly missing.** Of the 472 SUE
+  companies with no `surge`, about a third report `InterestAndDividendIncomeOperating` and no
+  total-revenue tag, and a quarter have no revenue tag at all. Only JPM-style filers use
+  `RevenuesNetOfInterestExpense`.
+- **Tags are not interchangeable in every company.** `Revenues` can include items (leases,
+  interest) that the contract-revenue tags exclude, so a year-over-year difference across a
+  tag change can be off. Filter on `tag == tag_lag4` to be strict.
+- **Derived Q4 inherits restatements**: if the 10-K's year excludes a business the 10-Qs
+  included, Q4 comes out too low (dropped only when negative).
+- **Fat tails.** The stdev of 4–8 numbers can be tiny: 1.4% of `surge` and 1.8% of
+  `rev_growth_surprise` values exceed 10 in absolute value. Rank or winsorize.
+- **53-week years** (COST fiscal 2023) make one Q4 a week longer than the next year's.
+- Foreign filers reporting in another currency have no USD facts and are skipped.
+
 ## Insider buys
 
 Form 4s come from the company's submissions list; each one is one request for its XML. Only
@@ -79,6 +147,19 @@ SEC allows 10 requests/second. The client spaces requests at 8/second across all
 retries 429/5xx with backoff. Every response is cached on disk by URL: filings forever,
 submissions and companyfacts for a day, ticker lists for a week. Measured: SUE needs about
 4 requests per company (0.6 s each cold, instant warm); insiders need one per Form 4.
+
+Cache entries are gzip files, `<host>/<url tail>__<hash>.gz`, written at level 9 through a
+temp file, fsync and rename. An entry without `.gz` is a legacy uncompressed one and is read
+the same way; if both exist the `.gz` is used when it decompresses cleanly, otherwise the
+original. `EdgarClient(cache_only=True)` (`--cache-only`) serves whatever is cached, whatever
+its age, and raises `EdgarCacheMiss` instead of fetching.
+
+`mtc edgar-compact` converts legacy entries in place, one at a time: write the `.gz`, fsync,
+verify it reads back identical, delete the original. It can be stopped and re-run at any
+point without losing an entry, and it keeps file times (the cache's age). `--recompress` also
+rewrites existing `.gz` entries when level 9 is smaller. On 2026-12-11 the cache had no
+legacy entries (it was already gzip level 5: 13,724 entries, 972.8 MB, about 12:1), so plain
+compaction saved nothing; `--recompress` took it to 826.4 MB (146.3 MB, 15.0% saved).
 
 ## Known limitations
 

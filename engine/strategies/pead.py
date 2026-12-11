@@ -41,6 +41,7 @@ ADV_DAYS = 20
 
 class PEAD(Strategy):
     cross_sectional = True
+    history = 30            # only the last ADV_DAYS bars are used; keeps memory flat on big universes
 
     def __init__(self, name, params=None):
         super().__init__(name, params)

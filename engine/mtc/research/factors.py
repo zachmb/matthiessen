@@ -437,3 +437,23 @@ def fmt(r: FactorResult) -> str:
             f"{y} {v['ls_net']:+.0%}/{v['long_net_vs_ew']:+.0%}" for y, v in s["by_year"].items()),
     ]
     return "\n".join(lines)
+
+
+def iter_bars(p: Panel, symbols: list[str] | None = None, start: str | None = None,
+              end: str | None = None):
+    """Engine Bars from a panel in (ts, symbol) order, daily bars stamped 16:00 (engine time).
+    Streams day by day, so a 2,000-stock, 13-year backtest doesn't load every CSV at once."""
+    from datetime import datetime, time as dtime
+    from ..types import Bar
+    cols = [p.col(s) for s in symbols] if symbols else list(range(len(p.symbols)))
+    cols.sort(key=lambda j: p.symbols[j])
+    lo = int(np.searchsorted(p.dates, np.datetime64(start))) if start else 0
+    hi = int(np.searchsorted(p.dates, np.datetime64(end), side="right")) if end else len(p.dates)
+    sub = np.array(cols)
+    for i in range(lo, hi):
+        ts = datetime.combine(p.dates[i].astype(object), dtime(16, 0))
+        o, h, l, c, v = p.O[i, sub], p.H[i, sub], p.L[i, sub], p.C[i, sub], p.V[i, sub]
+        ok = ~(np.isnan(o) | np.isnan(c) | np.isnan(h) | np.isnan(l))
+        for k in np.flatnonzero(ok):
+            yield Bar(p.symbols[sub[k]], ts, float(o[k]), float(h[k]), float(l[k]), float(c[k]),
+                      float(0.0 if np.isnan(v[k]) else v[k]))

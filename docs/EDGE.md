@@ -242,12 +242,35 @@ equal-weight benchmark has the same bias, so excess returns are less affected, b
    and SUE ranks is worse than SUE alone. Logged as dead.
 5. Multiple testing: about 14 PEAD variants so far. PSR 99.6%; deflated Sharpe 86% at 14 trials
    (78% at 30). Below the 95% promotion bar. First half of the sample Sharpe 0.85, second 0.65.
-6. Engine backtest with realistic execution, paper, live: not yet.
+6. Revenue surprises (EDGAR revenue, same announcement times): `surge` long minus benchmark net
+   +2.6%/yr (Sharpe 0.39), `rev_growth_surprise` +2.4%/yr (Sharpe 0.53). Averaging SUE and
+   revenue ranks (`sue_surge`): +3.9%/yr but Sharpe 0.70, the same as SUE alone. Revenue
+   carries information but doesn't improve the risk-adjusted result. Trials so far: about 20.
+7. Engine backtest, realistic execution (SimBroker: 10 bps half spread, square-root impact,
+   10% participation cap, no commission), long-only, liquid universe, 2014 to 2026, $80k of
+   position capacity, entries at the open:
 
-**Decision (2026-12-11).** Keep testing, don't promote yet. It is the best candidate found and
-it fits the firm's size, but the edge is modest (about 3%/yr over the market) and the
-luck-adjusted evidence is short of the bar. Next: revenue surprises alongside EPS (Jegadeesh &
-Livnat 2006), a pre-registered hold-out year, and an Alpaca paper run once keys exist.
+   | book | return on capacity | beta to IWM | alpha vs IWM | IWM-hedged Sharpe | alpha vs SPY |
+   |---|---|---|---|---|---|
+   | 40 names x $2,000 | 10.4%/yr | 0.79 | +2.4%/yr (t 1.1) | | -2.1%/yr |
+   | 150 names x $533 | 13.3%/yr | 0.79 | +5.2%/yr (t 2.9) | 0.82 | +0.6%/yr |
+
+   Entering at the close instead of the open (40 names) costs about 1%/yr, matching the event
+   study. Diversification is what makes this work: with 40 names the stock-specific noise
+   swamps a 3 to 5%/yr edge. At this firm's size, fractional shares on Alpaca make 150+ small
+   positions practical. Alpha vs IWM is flattered by survivorship (IWM's history includes the
+   companies that later died; our universe doesn't); the survivor-matched equal-weight
+   benchmark in the event study gives about +3%/yr, Sharpe 0.7. Against SPY the long book has
+   no alpha: 2014 to 2026 large caps beat small caps by more than the edge.
+8. Paper, live: not yet.
+
+**Decision (2026-12-11).** Best candidate so far; move toward paper, don't promote to live.
+The edge is real but modest (about 3 to 5%/yr over small caps, hedged Sharpe 0.7 to 0.8) and
+the luck-adjusted evidence (deflated Sharpe about 0.85 at 20 trials) is still short of the
+95% bar. The tradeable form is: long-only, 150+ equal small positions, entries at the open
+after the announcement, 60-day holds, hedged with a short IWM position sized to beta (~0.8).
+Next: data with delisted companies to remove survivorship (a paid source such as CRSP via
+WRDS through the university, or Sharadar), then an Alpaca paper run of exactly this book.
 
 ### Price-factor screen (same data, `mtc factor-test`)
 
@@ -255,7 +278,8 @@ Ten textbook price factors, rebalanced every 5 or 21 days, quintile long-short, 
 costs. None is significant after costs. Best: 12-1 momentum, net Sharpe 0.33 (t 1.2). Weekly
 reversal earns +9.4%/yr gross (t 2.3) but turnover costs more than that; fading intraday moves
 earns about +10%/yr gross with the same problem. The turnover buffer (`--buffer`) is the next
-thing to try on those two. High-volatility stocks beat low-volatility ones here, the reverse of
+thing to try on those two. Tried: with a buffer of 1 or 2 quintiles turnover falls from 155%
+to 85% per rebalance but net returns only reach zero. Short-term reversal is dead at our costs. High-volatility stocks beat low-volatility ones here, the reverse of
 the usual finding, which is most likely survivorship (dead volatile companies are missing).
 
 ### References

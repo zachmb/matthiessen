@@ -4,6 +4,10 @@ SEC fair-access rules: declare a User-Agent and stay under 10 requests/second. T
 spaces requests so that all threads together stay at or below `max_rps`, retries 429/5xx with
 backoff, and keeps every response on disk (gzipped) keyed by URL, so a re-run costs no requests.
 
+Cache entries are `<name>__<hash>.gz`. An entry without the `.gz` suffix is a legacy
+uncompressed one and is read the same way; `compact_cache()` (`mtc edgar-compact`) converts
+those in place. `cache_only=True` never touches the network: a miss raises EdgarCacheMiss.
+
 Times: EDGAR's JSON `acceptanceDateTime` is true UTC (see docs/EDGAR.md). `to_et()` converts
 it to the project convention, naive America/New_York.
 """
@@ -19,6 +23,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import zlib
 from datetime import date, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -38,6 +43,50 @@ class EdgarError(Exception):
 
 class EdgarNotFound(EdgarError):
     pass
+
+
+class EdgarCacheMiss(EdgarError):
+    """cache_only client asked for a URL that is not on disk."""
+
+    def __init__(self, url: str):
+        super().__init__(0, url, "not in cache (cache-only mode)")
+
+
+GZIP_LEVEL = 9                 # write-once, read-many: the smallest gzip is worth the CPU
+_GZIP_ERRORS = (OSError, EOFError, zlib.error)      # missing, truncated or corrupt
+
+
+def _read_gz(path) -> bytes | None:
+    """Whole decompressed content, or None if the file is missing, truncated or corrupt
+    (gzip's CRC + length trailer make a partly written file detectable)."""
+    try:
+        with gzip.open(path, "rb") as f:
+            return f.read()
+    except _GZIP_ERRORS:
+        return None
+
+
+def _write_atomic(path: Path, data: bytes, mtime_ns: int | None = None) -> None:
+    """Temp file next to `path`, fsync, rename: `path` never holds a partial entry."""
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        with open(tmp, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        if mtime_ns is not None:
+            os.utime(tmp, ns=(mtime_ns, mtime_ns))
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _gz(body: bytes) -> bytes:
+    return gzip.compress(body, GZIP_LEVEL, mtime=0)
 
 
 def to_et(ts) -> datetime:
@@ -105,12 +154,21 @@ def urllib_fetch(url: str, headers: dict, timeout: float = 30.0) -> tuple[int, b
         return e.code, e.read()
 
 
+def _read_raw(path) -> bytes | None:
+    try:
+        return Path(path).read_bytes()
+    except OSError:
+        return None
+
+
 class EdgarClient:
     """`http(url, headers) -> (status, body_bytes)` can be injected; tests pass a fake."""
 
     def __init__(self, cache_dir, user_agent: str | None = None, max_rps: float = 8, http=None,
-                 retries: int = 4, backoff: float = 1.0, sleep=time.sleep, clock=time.monotonic):
+                 retries: int = 4, backoff: float = 1.0, sleep=time.sleep, clock=time.monotonic,
+                 cache_only: bool = False):
         self.cache_dir = Path(cache_dir)
+        self.cache_only = cache_only      # never fetch; any cached copy is served whatever its age
         self.user_agent = user_agent or os.environ.get("MTC_SEC_USER_AGENT") or DEFAULT_USER_AGENT
         self.http = http or urllib_fetch
         self.retries, self.backoff, self._sleep = retries, backoff, sleep
@@ -126,32 +184,40 @@ class EdgarClient:
         return self.cache_dir / host / f"{tail}__{hashlib.sha1(url.encode()).hexdigest()[:12]}.gz"
 
     def _read_cache(self, url: str, max_age: float | None) -> bytes | None:
+        """The .gz entry if it is complete, else the legacy uncompressed entry. Both can exist
+        when a compaction was interrupted; an unreadable .gz never hides a good original."""
         p = self._path(url)
-        try:
-            if max_age is not None and time.time() - p.stat().st_mtime > max_age:
-                return None
-            with gzip.open(p, "rb") as f:
-                return f.read()
-        except (OSError, EOFError):
-            return None
+        for path, read in ((p, _read_gz), (p.with_suffix(""), _read_raw)):
+            try:
+                if max_age is not None and time.time() - path.stat().st_mtime > max_age:
+                    continue
+            except OSError:
+                continue
+            body = read(path)
+            if body is not None:
+                return body
+        return None
 
     def _write_cache(self, url: str, body: bytes) -> None:
         p = self._path(url)
         p.parent.mkdir(parents=True, exist_ok=True)
-        tmp = p.with_name(f"{p.name}.{os.getpid()}.{threading.get_ident()}.tmp")
-        with gzip.open(tmp, "wb", compresslevel=5) as f:
-            f.write(body)
-        os.replace(tmp, p)
+        _write_atomic(p, _gz(body))
+        try:
+            p.with_suffix("").unlink()                # a stale legacy copy must not outlive it
+        except OSError:
+            pass
 
     # ---- fetch ----------------------------------------------------------------------
     def get(self, url: str, max_age: float | None = None) -> bytes:
         """Body of `url`. Served from disk when cached; `max_age` (seconds) limits how old a
         cached copy may be. None means the document never changes (archived filings)."""
-        body = self._read_cache(url, max_age)
+        body = self._read_cache(url, None if self.cache_only else max_age)
         if body is not None:
             with self._count_lock:
                 self.cache_hits += 1
             return body
+        if self.cache_only:
+            raise EdgarCacheMiss(url)
         headers = {"User-Agent": self.user_agent, "Accept-Encoding": "gzip", "Accept": "*/*"}
         status, body, err = 0, b"", None
         for attempt in range(self.retries + 1):
@@ -236,5 +302,90 @@ def archive_url(cik: int, accession: str, name: str) -> str:
     return ARCHIVE_URL.format(cik=int(cik), acc=accession.replace("-", ""), name=name)
 
 
-__all__ = ["EdgarClient", "EdgarError", "EdgarNotFound", "RateLimiter", "to_et", "filings",
-           "archive_url", "urllib_fetch", "DEFAULT_USER_AGENT", "ET"]
+# ---- cache compaction ---------------------------------------------------------------------
+STALE_TMP_SECONDS = 3600
+_ENTRY = re.compile(r".*__[0-9a-f]{12}(\.gz)?$")
+
+
+def compact_cache(cache_dir, recompress: bool = False, progress=None) -> dict:
+    """Convert legacy uncompressed cache entries to .gz in place, one file at a time.
+
+    For each entry: write `<entry>.gz` (temp file, fsync, atomic rename), read it back and
+    compare with the original, and only then delete the original. Peak extra disk is one
+    compressed entry. Stopping at any point loses nothing: before the rename the original is
+    the only entry; after it both exist and are complete, and the next run removes the
+    original. When a .gz already sits next to an original it is kept if it decompresses
+    cleanly (gzip's CRC catches a partial file) and rebuilt from the original if it does not.
+    Modification times, which are the cache's notion of age, are preserved.
+
+    recompress=True also rewrites existing .gz entries at GZIP_LEVEL when that is smaller
+    (older versions wrote level 5). Temp files left by a killed writer are removed once they
+    are an hour old. Files that don't look like cache entries are left alone.
+
+    Returns counts and byte totals; bytes_before/bytes_after cover every entry."""
+    root = Path(cache_dir)
+    st = {"entries": 0, "converted": 0, "recompressed": 0, "unchanged": 0, "duplicates": 0,
+          "tmp_removed": 0, "errors": 0, "bytes_before": 0, "bytes_after": 0}
+    if not root.is_dir():
+        return st
+    seen, written = 0, set()
+    for d in sorted(p for p in [root, *root.rglob("*")] if p.is_dir()):
+        for p in sorted(d.iterdir()):                 # "x" sorts before "x.gz"
+            try:
+                info = p.stat()
+            except OSError:
+                continue                              # removed by this loop or a racing writer
+            if not p.is_file():
+                continue
+            if p.name.endswith(".tmp"):
+                if time.time() - info.st_mtime > STALE_TMP_SECONDS:
+                    p.unlink(missing_ok=True)
+                    st["tmp_removed"] += 1
+                continue
+            if not _ENTRY.fullmatch(p.name) or p in written:
+                continue
+            seen += 1
+            size = info.st_size
+            st["bytes_before"] += size
+            try:
+                if p.suffix == ".gz":
+                    st["entries"] += 1
+                    new = size
+                    if recompress:
+                        body = _read_gz(p)
+                        if body is None:
+                            raise OSError("corrupt .gz entry, left as is")
+                        data = _gz(body)
+                        if len(data) < size:
+                            _write_atomic(p, data, info.st_mtime_ns)
+                            new = len(data)
+                    st["recompressed" if new < size else "unchanged"] += 1
+                    st["bytes_after"] += new
+                else:
+                    gz = p.with_name(p.name + ".gz")
+                    if _read_gz(gz) is not None:      # complete .gz already there: it wins
+                        st["duplicates"] += 1         # (the .gz is counted on its own turn)
+                    else:
+                        body = p.read_bytes()
+                        data = _gz(body)
+                        _write_atomic(gz, data, info.st_mtime_ns)
+                        if _read_gz(gz) != body:
+                            raise OSError("verification of the new .gz failed, original kept")
+                        st["entries"] += 1
+                        st["converted"] += 1
+                        st["bytes_after"] += len(data)
+                        written.add(gz)               # already counted if the listing reaches it
+                    p.unlink()
+            except OSError as e:
+                st["errors"] += 1
+                st["bytes_after"] += size if p.exists() else 0
+                if progress:
+                    progress(f"  {p.name}: {e}")
+            if progress and seen % 2000 == 0:
+                progress(f"  {seen} files: {st['bytes_before'] / 1e6:.1f} MB -> {st['bytes_after'] / 1e6:.1f} MB")
+    return st
+
+
+__all__ = ["EdgarClient", "EdgarError", "EdgarNotFound", "EdgarCacheMiss", "RateLimiter", "to_et",
+           "filings", "archive_url", "urllib_fetch", "compact_cache", "DEFAULT_USER_AGENT", "ET",
+           "GZIP_LEVEL"]

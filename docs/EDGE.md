@@ -340,3 +340,35 @@ and utilities whose directors buy on routine plans, and the dead companies are m
 ratio's top bucket is mostly "insiders didn't sell", a weak and crowded signal. Not pursued.
 Possible revival: filter out routine (same month every year) buyers, as in Cohen, Malloy and
 Pomorski (2012), and test only opportunistic purchases.
+
+## How big is the survivorship gap?   (2026-12-11)
+
+Count of companies filing a 10-Q in Q2 of each year (SEC full index) against the companies in
+our price set (today's listings):
+
+| year | 10-Q filers | in our data | not in our data |
+|---|---|---|---|
+| 2014 | 6,879 | 2,091 | 70% |
+| 2017 | 6,059 | 2,398 | 60% |
+| 2020 | 5,345 | 2,729 | 49% |
+| 2023 | 6,030 | 3,384 | 44% |
+
+Many filers were never exchange-listed (shells, OTC, debt-only issuers), so the 2023 row (44%,
+mostly those) is the baseline. The difference, about 26 points in 2014, is companies that
+existed then and are gone now: roughly 1,800 firms, comparable to the 2,091 we have. The early
+backtest years see only about half the market that was really there.
+
+What that does to the numbers, as an estimate rather than a measurement:
+- The missing firms left by merger (usually at a premium) or by failure (delisting returns
+  around -30% to -55% in Shumway 1997 and Shumway & Warther 1999). Failures run at roughly 2% of
+  small caps a year, which costs a long-only small-cap book about 0.6 to 1.1%/yr we never see.
+- Long minus our equal-weight benchmark is mostly protected, because the benchmark is drawn from
+  the same survivors. Good-news stocks probably fail less than average, so the true spread could
+  even be a little larger.
+- The IWM-hedged book is not protected: IWM's history includes the failures. Take 0.6 to
+  1.1%/yr off its 5.3%/yr; Sharpe would be roughly 0.7 instead of 0.85, and the deflated Sharpe
+  would fall below the bar again.
+
+This can't be settled with free data. The fix is point-in-time prices with delisting returns
+(CRSP through WRDS, which UIUC licenses, or Sharadar's SEP/SF1 bundle). Until then the paper
+run is the honest test, because it trades whatever exists today.

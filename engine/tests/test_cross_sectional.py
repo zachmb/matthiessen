@@ -71,5 +71,16 @@ class CrossSectionalTest(unittest.TestCase):
         self.assertTrue(any(e[2] == "error" for e in led.events()))
 
 
+class ConfigSanityTest(unittest.TestCase):
+    def test_warns_when_strategy_limit_exceeds_firm_limit(self):
+        from mtc.config import sanity_warnings
+        f = firm(Basket)
+        f.firm_daily_loss_limit = 100
+        f.strategies["b"].limits.daily_loss_limit = 500
+        self.assertTrue(any("above the firm limit" in w for w in sanity_warnings(f)))
+        f.firm_daily_loss_limit = 1000
+        self.assertEqual(sanity_warnings(f), [])
+
+
 if __name__ == "__main__":
     unittest.main()

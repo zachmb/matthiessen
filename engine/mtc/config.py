@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import importlib
 import tomllib
+import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -77,4 +78,18 @@ def load(path: str | Path) -> FirmConfig:
             name=name, path=s["path"], owner=s["owner"], stage=stage,
             symbols=s.get("symbols", []), profit_share=share,
             params=s.get("params", {}), limits=Limits(**s.get("limits", {})))
+    for w in sanity_warnings(cfg):
+        warnings.warn(w, stacklevel=2)
     return cfg
+
+
+def sanity_warnings(cfg: FirmConfig) -> list[str]:
+    """Settings that are allowed but probably not meant: they change behaviour in ways that are
+    easy to miss (found the hard way: a firm limit under a strategy limit froze a backtest)."""
+    out = []
+    for name, s in cfg.strategies.items():
+        if s.limits.daily_loss_limit > cfg.firm_daily_loss_limit:
+            out.append(f"{name}: daily_loss_limit ${s.limits.daily_loss_limit:,.0f} is above the firm limit "
+                       f"${cfg.firm_daily_loss_limit:,.0f}, so the firm kill switch (which stops every "
+                       f"strategy until someone runs `mtc unkill`) fires before this strategy's own halt")
+    return out

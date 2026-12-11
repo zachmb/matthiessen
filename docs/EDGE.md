@@ -262,9 +262,27 @@ equal-weight benchmark has the same bias, so excess returns are less affected, b
    companies that later died; our universe doesn't); the survivor-matched equal-weight
    benchmark in the event study gives about +3%/yr, Sharpe 0.7. Against SPY the long book has
    no alpha: 2014 to 2026 large caps beat small caps by more than the edge.
-8. Paper, live: not yet.
+8. The book as configured (`engine/config/pead.toml`): 150 x $533 long, short IWM at 0.8 x the
+   long book (re-sized when 10% off), real limits ($3,000 strategy / $6,000 firm daily loss),
+   realistic execution, 2014 to 2026:
 
-**Decision (2026-12-11).** Best candidate so far; move toward paper, don't promote to live.
+   | | result |
+   |---|---|
+   | return | 5.3%/yr on $80k of long capacity, vol 6.3%, Sharpe 0.85, max drawdown 12.4% |
+   | risk | 0 rejected orders, 3 halted days, kill switch never fired; correlation 0.23 to IWM, 0.40 to SPY |
+   | luck-adjusted | deflated Sharpe 0.96 at 20 trials, 0.95 at 30, 0.94 at 50 |
+   | by period | 2014-19 Sharpe 1.35 (6.1%/yr); 2020-22 0.96 (8.2%/yr); 2023-26 0.31 (2.0%/yr) |
+
+   An earlier run with the firm limit ($2,000) below the strategy limit tripped the firm kill
+   switch on 2020-03-09 and froze the book; `config.load` now warns about that setting.
+   A rolling SPY+IWM beta overlay (betas from the trailing year only) cut volatility to 5.6%
+   but return to 2.4%/yr (Sharpe 0.43): rejected, the single IWM hedge stays.
+9. Paper, live: not yet.
+
+**Decision (2026-12-11, updated).** Ready for an Alpaca paper run of `config/pead.toml`; not for
+real money. Full-sample evidence now clears the deflated-Sharpe bar narrowly, but the last four
+years are weak (Sharpe 0.31) and survivorship still flatters the backtest, so the paper run is
+the real test. Earlier note:
 The edge is real but modest (about 3 to 5%/yr over small caps, hedged Sharpe 0.7 to 0.8) and
 the luck-adjusted evidence (deflated Sharpe about 0.85 at 20 trials) is still short of the
 95% bar. The tradeable form is: long-only, 150+ equal small positions, entries at the open
@@ -297,3 +315,20 @@ the usual finding, which is most likely survivorship (dead volatile companies ar
 
 Page and volume details were written from memory. Check them against the papers before
 quoting them outside the firm.
+
+## Insider trading signals (SEC bulk Form 4 data)   status: dead for now
+
+662,349 point-in-time signals from the SEC insider data sets, 2013Q1 to 2026Q3 (availability =
+filing date 22:00 ET; the bulk data has no acceptance time). Liquid universe, net of costs:
+
+| signal | long minus benchmark | long-short |
+|---|---|---|
+| cluster buys (>= 3 officers/directors in 30 days) | -0.4%/yr, t -0.1 | +0.7%/yr, t 0.1 |
+| officer/director purchase dollars | +2.3%/yr, Sharpe 0.36, t 1.5 | -1.0%/yr |
+| 90-day net buying ratio | +2.5%/yr, Sharpe 0.54, t 2.6 | (short book empty: most values are -1) |
+
+Cluster buys, the textbook version, show nothing here. The most frequent clusters are small banks
+and utilities whose directors buy on routine plans, and the dead companies are missing. The net
+ratio's top bucket is mostly "insiders didn't sell", a weak and crowded signal. Not pursued.
+Possible revival: filter out routine (same month every year) buyers, as in Cohen, Malloy and
+Pomorski (2012), and test only opportunistic purchases.

@@ -181,3 +181,69 @@ compaction saved nothing; `--recompress` took it to 826.4 MB (146.3 MB, 15.0% sa
   Q4 like COST's is kept when derived from the 10-K).
 - **Insider buys**: code P includes private purchases; 10% holders (funds) are included and
   flagged; Form 4/A amendments are ignored; pre-2003 paper-style filings have no XML.
+
+## Insider signals from the bulk data sets
+
+`mtc edgar-insiders` costs one request per Form 4. For the whole market use SEC's quarterly
+[Insider Transactions Data Sets](https://www.sec.gov/data-research/sec-markets-data/insider-transactions-data-sets)
+instead (Forms 3/4/5 since 2006, one zip of tab-separated tables per quarter):
+
+    mtc insider-bulk --start 2013Q1 [--end 2026Q3] --signals-db data/research/signals.db [--keep DIR]
+
+Each zip is downloaded to a temp file, three tables are streamed out of it and the zip is
+deleted before the next one. The compact result (one row per filing, code and transaction
+date) is kept as `data/research/insiders/<yyyy>q<n>.csv.gz` (39 MB for 2013Q1–2026Q3); a
+quarter that is already there is not downloaded again. The zip links are read from SEC's page
+because their directory has changed over time. `--end` defaults to the newest quarter posted.
+
+Tables and columns used (dates are `DD-MON-YYYY`):
+
+| table | columns |
+|---|---|
+| `SUBMISSION` | `ACCESSION_NUMBER`, `FILING_DATE`, `DATE_OF_ORIG_SUB`, `DOCUMENT_TYPE`, `ISSUERCIK`, `ISSUERNAME`, `ISSUERTRADINGSYMBOL` |
+| `REPORTINGOWNER` | `ACCESSION_NUMBER`, `RPTOWNERCIK`, `RPTOWNERNAME`, `RPTOWNER_RELATIONSHIP`, `RPTOWNER_TITLE` |
+| `NONDERIV_TRANS` | `ACCESSION_NUMBER`, `TRANS_DATE`, `TRANS_CODE`, `TRANS_SHARES`, `TRANS_PRICEPERSHARE`, `TRANS_ACQUIRED_DISP_CD` |
+
+**Availability.** `FILING_DATE` is a date; the data sets have no acceptance time. EDGAR takes
+Form 4s until 22:00 ET under that day's date, so every signal's `ts` is the filing date at
+22:00 and is traded at the next open. The transaction date is never used for timing.
+
+**What is kept.** Document types `4` and `4/A`, codes `P` and `S`, dollars = shares × price.
+Lines are dropped when price or shares are missing or ≤ 0, the price is above $1,000,000 a
+share, one line is above $1bn, a `P` is marked disposed (or an `S` acquired), or the
+transaction date is after the filing date. "Officer/director" means at least one reporting
+owner of the filing is an officer or director. Filers who are only 10% owners (funds) are
+flagged (`ten_pct_only`) and feed no signal; neither do "Other"-only filers.
+
+**Amendments.** Originals win. A group of lines in a 4/A is dropped when the same owner
+already reported that code for that transaction date, when the owner filed an original Form 4
+with that code on `DATE_OF_ORIG_SUB` (the amendment corrects a figure; the original's stand),
+or when the original predates the data loaded. Anything left is a trade first made public by
+the amendment and carries the amendment's filing date.
+
+**Tickers.** The issuer CIK is looked up in the cached `company_tickers.json` (survives
+renames such as FB → META; the reported class is kept when the CIK has several tickers). A
+CIK not in today's list falls back to the symbol typed on the form, normalised to the price
+files' style (`BRK.B`), unless that symbol now belongs to another company. Issuers with no
+mapping get no signal.
+
+Signals, model `sec-bulk`, prompt_version `v1` (the per-filing `edgar-insiders` rows use model
+`edgar`; both use kind `insider_buy`, so don't load both into one store for an event study):
+
+| kind | one per | value | meta |
+|---|---|---|---|
+| `insider_buy` | filing with officer/director purchases | dollars bought | accession, form, owner, title, is_officer, is_director, is_ten_pct, shares, price, n_trades, first_trade, last_trade |
+| `insider_cluster` | issuer-day on which a buyer not seen in the previous 30 days files and the trailing 30 days (filing dates, both ends included) hold ≥ 3 distinct officer/director buyers | number of distinct buyers | n_buyers, total_dollars, n_filings, window_start, accessions |
+| `insider_net` | issuer-day with an officer/director purchase or sale filing | (buy $ − sell $) / (buy $ + sell $) over the trailing 90 days, −1..1 | buy, sell, n_filings |
+
+Filings that share a reporting owner count as one buyer (a director and his trust). When
+`--start` is later than the first kept quarter, up to two earlier kept quarters warm the
+windows and emit nothing.
+
+Limitations: the newest quarter appears a few days after quarter end, so the data can be up to
+three months stale; the first 30 (cluster) and 90 (net) days after the first quarter loaded
+see a short history; wrong prices typed on the form survive when they are under the caps (a
+few `insider_buy` values above $1bn are typos); code `P` includes private purchases and
+directors' monthly purchase plans, so some small banks and utilities fire `insider_cluster`
+many times a year; SEC's ticker list has only today's companies, so delisted issuers are
+mapped by the symbol on the form or not at all.

@@ -25,6 +25,9 @@ Params (config/allocations.toml):
   min_history        signals needed in the window before trading           30
   max_signal_age_days  ignore a signal first seen this many days late      5
   enter_at_open      enter at the open after the news (pre_open hook)      true
+  hedge_symbol       short this ETF against the long book (e.g. "IWM")      none
+  hedge_ratio        hedge dollars per long dollar (beta to the ETF)        0.8
+  hedge_band         re-size the hedge only when it is this far off         0.10
 
 The strategy's limits must allow it: max_gross >= max_names x dollars_per_name, and
 max_position / max_order_qty >= dollars_per_name / min_price shares.
@@ -59,6 +62,10 @@ class PEAD(Strategy):
         self.max_names = int(p.get("max_names", 40))
         self.max_age = timedelta(days=float(p.get("max_signal_age_days", 5)))
         self.enter_at_open = bool(p.get("enter_at_open", True))
+        hs = p.get("hedge_symbol")
+        self.hedge = str(hs).upper() if hs and str(hs).lower() != "none" else None
+        self.hedge_ratio = float(p.get("hedge_ratio", 0.8))
+        self.hedge_band = float(p.get("hedge_band", 0.10))
         self._bp = TrailingBreakpoints(timedelta(days=float(p.get("window_days", 365))),
                                        int(p.get("min_history", 30)))
         self._last_bar = {}         # symbol -> timestamp of its previous bar
@@ -167,4 +174,21 @@ class PEAD(Strategy):
 
         for sym, (shares, _) in self._held.items():
             targets[sym] = shares
+        self._hedge(bars, ctx, targets)
         return targets
+
+    def _hedge(self, bars, ctx, targets):
+        """Short the hedge ETF against the long book's dollar value, re-sized at the close only
+        when it drifts more than hedge_band from the target (so it trades rarely)."""
+        if not self.hedge or self.hedge not in bars:
+            return
+        price = bars[self.hedge].close
+        long_dollars = 0.0
+        for sym, (shares, _) in self._held.items():
+            b = bars.get(sym) or (ctx.bars(sym, 1) or [None])[-1]
+            if b is not None and shares > 0:
+                long_dollars += shares * b.close
+        want = -round(self.hedge_ratio * long_dollars / price) if price > 0 else 0
+        have = ctx.position(self.hedge)
+        if want == 0 or abs(want - have) > self.hedge_band * abs(want):
+            targets[self.hedge] = want

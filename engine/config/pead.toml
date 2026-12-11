@@ -1,0 +1,25 @@
+# The PEAD book from docs/EDGE.md, as tested: long-only, 150 small positions, enter at the open
+# after the announcement, hold 60 trading days, short IWM against the book.
+#
+# Not in allocations.toml on purpose: it needs the EDGAR signal store and the research price
+# data, which CI doesn't have. Run it with --config:
+#   mtc --config config/pead.toml signals-backtest --signals-db data/research/signals.db ...
+# Stage stays "backtest" until a founder promotes it to "paper" for an Alpaca paper run.
+
+[firm]
+firm_daily_loss_limit = 6000.0     # above the strategy limit, so one strategy halting doesn't trip the firm kill switch
+fee_bps = 0.0                    # Alpaca charges no commission on US stocks
+slippage_bps = 10.0              # half spread used by the realistic simulator
+execution = "realistic"
+participation = 0.10
+impact_coef = 0.8
+
+[strategy.pead-v1]
+path = "strategies.pead:PEAD"
+owner = "zachmb"
+stage = "backtest"
+symbols = []                     # cross-sectional: every symbol in the feed
+params = { kind = "sue", long_only = true, hold_days = 60, dollars_per_name = 533, max_names = 150, min_price = 5, min_dollar_volume = 1e6, enter_at_open = true, hedge_symbol = "IWM", hedge_ratio = 0.8, hedge_band = 0.10 }
+# $80k long book + ~$64k IWM short. max_position is in shares: 533 / $5 floor = ~107 shares for
+# a stock, and the hedge can need ~400 IWM shares.
+limits = { max_position = 1000, max_order_qty = 1000, max_gross = 200000, daily_loss_limit = 3000, max_orders_per_min = 400 }

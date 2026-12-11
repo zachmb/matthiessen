@@ -433,3 +433,36 @@ class PEADEngineTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PEADHedgeTest(unittest.TestCase):
+    def test_hedge_sized_to_long_book_and_banded(self):
+        from datetime import datetime as _dt
+        from strategies.pead import PEAD
+        from mtc.types import Bar as _Bar
+
+        class Ctx:
+            def __init__(self):
+                self.pos = {}
+
+            def position(self, s):
+                return self.pos.get(s, 0)
+
+            def bars(self, s, n=None):
+                return []
+
+        t = _dt(2024, 1, 2, 16)
+        s = PEAD("p", {"hedge_symbol": "IWM", "hedge_ratio": 0.8, "hedge_band": 0.1})
+        s._held = {"A": [100, 3], "B": [50, 3]}
+        bars = {"A": _Bar("A", t, 10, 10, 10, 10, 1e6), "B": _Bar("B", t, 20, 20, 20, 20, 1e6),
+                "IWM": _Bar("IWM", t, 200, 200, 200, 200, 1e7)}
+        ctx, targets = Ctx(), {}
+        s._hedge(bars, ctx, targets)
+        self.assertEqual(targets["IWM"], -8)            # 0.8 x $2,000 long / $200
+        ctx.pos["IWM"] = -8
+        targets = {}
+        s._hedge(bars, ctx, targets)
+        self.assertNotIn("IWM", targets)                # within the band: no trade
+        s._held = {}
+        s._hedge(bars, ctx, targets)
+        self.assertEqual(targets["IWM"], 0)             # book empty: cover the hedge

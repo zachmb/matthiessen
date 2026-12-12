@@ -60,10 +60,13 @@ def cmd_run(a, root):
     db = a.db or str(state / ("live.db" if live else "alpaca-paper.db"))
     broker = AlpacaBroker(paper=not live)
     ledger = Ledger(db, mode=a.mode)
+    from ..cli import _signal_store, _warn_no_signals
+    signals = _signal_store(a.signals_db)
     eng = Engine(firm, broker, ledger, mode=a.mode, state_dir=state, alerts=Alerter("env"),
-                 only=[a.strategy] if a.strategy else None)
+                 only=[a.strategy] if a.strategy else None, signals=signals)
     if not eng.active:
         sys.exit(f"no strategies at a stage that runs in {a.mode} mode")
+    _warn_no_signals(eng, signals)
     symbols = _symbols(a, firm)
 
     # Warm up history from recorded files without trading.
@@ -148,6 +151,7 @@ def register(sub, root):
     s.add_argument("--db")
     s.add_argument("--every", type=float, default=10.0, help="seconds between polls")
     s.add_argument("--feed", default="iex", choices=["iex", "sip"])
+    s.add_argument("--signals-db", help="SignalStore for strategies that read ctx.signals")
     s.add_argument("--ignore-clock", action="store_true", help="stream even when the market is closed")
     s.set_defaults(fn=lambda a: cmd_run(a, root))
 

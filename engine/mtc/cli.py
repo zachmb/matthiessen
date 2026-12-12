@@ -56,6 +56,26 @@ def cmd_synth(a):
     print(f"wrote {', '.join(specs)} ({a.days} daily bars each) to {out}")
 
 
+def _signal_store(path):
+    if not path:
+        return None
+    if not Path(path).exists():
+        sys.exit(f"no signal store at {path}")
+    from .signals.store import SignalStore
+    return SignalStore(path)
+
+
+def _warn_no_signals(eng, signals) -> None:
+    """Event strategies (a `kind` param) read ctx.signals; without a store they silently trade nothing."""
+    if signals is not None:
+        return
+    needy = [n for n, c in eng.active.items() if "kind" in (c.params or {})]
+    if needy:
+        print(f"warning: {', '.join(needy)} read{'s' if len(needy) == 1 else ''} signals but no "
+              f"--signals-db was given, so {'it' if len(needy) == 1 else 'they'} will trade nothing",
+              file=sys.stderr)
+
+
 def _run(a, mode, broker, db):
     firm = config_mod.load(a.config)
     only = [a.strategy] if getattr(a, "strategy", None) else None
@@ -63,9 +83,12 @@ def _run(a, mode, broker, db):
         sys.exit(f"unknown strategy {only[0]!r}")
     ledger = Ledger(db, mode=mode)
     alerts = Alerter("env" if mode != "backtest" else None)
-    eng = Engine(firm, broker, ledger, mode=mode, state_dir=Path(a.state), alerts=alerts, only=only)
+    signals = _signal_store(getattr(a, "signals_db", None))
+    eng = Engine(firm, broker, ledger, mode=mode, state_dir=Path(a.state), alerts=alerts, only=only,
+                 signals=signals)
     if not eng.active:
         sys.exit(f"no strategies at a stage that runs in {mode} mode")
+    _warn_no_signals(eng, signals)
     bars = feed(a.data, _symbols(firm, list(eng.active)), _date(a.start), _date(a.end))
     traded = eng.run(bars)
     print(f"{mode}: {len(eng.active)} strateg{'y' if len(eng.active) == 1 else 'ies'}, {traded} new bars traded")
@@ -157,6 +180,8 @@ def main(argv=None):
         s.add_argument("--start")
         s.add_argument("--end")
         s.add_argument("--db")
+        s.add_argument("--signals-db", help="SignalStore for strategies that read ctx.signals "
+                       "(PEAD and other event strategies trade nothing without it)")
         if name == "live":
             s.add_argument("--broker", required=True, help="module:Class of a live broker adapter")
         s.set_defaults(fn=fn)

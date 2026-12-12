@@ -5,7 +5,7 @@ import re, pathlib, html
 
 SITE = pathlib.Path(__file__).resolve().parents[1]
 URL = 'https://matthtc.com'
-DESC = 'A quant trading firm at UIUC that trades real money.'
+DESC = 'A quant trading firm at UIUC and Northwestern that trades real money.'
 
 STYLE = """body { background: #fff; color: #000; font-family: "Times New Roman", Times, serif; margin: 20px; }
 h1 { font-size: 36px; }
@@ -123,7 +123,7 @@ def page(title, body, path):
 PAGES = {}
 
 PAGES['about.html'] = ('Who We Are', '''
-<p>Matthiessen Trading Company is a quant trading firm at UIUC. We trade real money.</p>
+<p>Matthiessen Trading Company is a quant trading firm at UIUC and Northwestern. We trade real money.</p>
 
 <p>We write the models, the code and the risk checks ourselves. An idea has to work on data it hasn't seen before it trades, and every live strategy gets a hard limit on how much it can lose, set before the first trade.</p>
 
@@ -169,7 +169,7 @@ PAGES['puzzles.html'] = ('Puzzles', '''
 ''')
 
 PAGES['careers.html'] = ('Join Us', '''
-<p>We take new people every semester, mostly CS, math, ECE and stats students at UIUC. You don't need to know finance.</p>
+<p>We take new people every semester, mostly CS, math, ECE and stats students at UIUC and Northwestern. You don't need to know finance.</p>
 
 <p>Here's how it works. You send us code you've written or an answer to the <a href="puzzles.html">puzzle</a>. If it's good, you get access to the cluster and build a strategy. You paper trade it first. If it holds up and we agree on the risks, it goes live with our money and you get a share of what it makes. You never put in your own money.</p>
 
@@ -199,7 +199,7 @@ PAGES['disclosures.html'] = ('Disclosures', '''
 <p>Any trading results mentioned on this site are past results of the firm&rsquo;s own account. They are not a promise or prediction of future results.</p>
 
 <p><b>Independence</b></p>
-<p>Matthiessen Trading Company is an independent company. It is not affiliated with, sponsored by or endorsed by the University of Illinois or any student organization.</p>
+<p>Matthiessen Trading Company is an independent company. It is not affiliated with, sponsored by or endorsed by the University of Illinois, Northwestern University or any student organization.</p>
 
 <p><b>No warranty</b></p>
 <p>The material on this site may contain errors and may be out of date. It is provided &ldquo;as is,&rdquo; without warranty of any kind. Do not rely on it to make financial decisions.</p>

@@ -370,3 +370,12 @@ What goes wrong:
   live and XBRL `sue` rows get different item ids and both stay in the store.
 - A company that pre-announces with a 2.02 8-K carrying a GAAP EPS gets its signal then; the
   backtest stamps the last 2.02 8-K instead.
+
+### Today's PEAD list
+
+`mtc pead-today` reads the surprises `mtc edgar-live` wrote (default `state/live-signals.db`),
+ranks each against the trailing year in the research store, applies the book's price and
+liquidity filters from `config/pead.toml`, and prints what the book would buy at the next open,
+in whole shares, plus the IWM hedge. Prices come from Yahoo (research use). It places no
+orders and keeps no positions; it's the list to check or paper trade by hand until the
+strategy runs under `mtc alpaca-run`.

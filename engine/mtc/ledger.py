@@ -50,6 +50,11 @@ class Ledger:
         self.lots: dict[tuple[str, str], Lot] = defaultdict(Lot)
         self.fees: dict[str, float] = defaultdict(float)
         self.last: dict[str, float] = {}
+        self._day_start: dict[tuple[str, str], float] = {}   # memo of day_start_equity, cleared by snapshot
+        self._realized: dict[str, float] = defaultdict(float)  # running realized P&L, for risk_pnl
+        self._open: dict[str, dict[str, Lot]] = defaultdict(dict)  # strategy -> symbol -> open lot
+        self._holders: dict[str, dict[str, Lot]] = defaultdict(dict)  # symbol -> strategy -> open lot
+        self._unreal: dict[str, float] = defaultdict(float)  # running unrealized P&L, for risk_pnl
         self._replay()
 
     # ---- writes -------------------------------------------------------------------
@@ -76,9 +81,16 @@ class Ledger:
         self.db.commit()
 
     def mark(self, symbol: str, price: float) -> None:
+        holders = self._holders.get(symbol)
+        if holders:
+            for strat, lot in holders.items():
+                self._unreal[strat] += lot.qty * (price - self.last.get(symbol, lot.avg))
         self.last[symbol] = price
 
     def snapshot(self, day: date, strategies) -> None:
+        self._day_start.clear()
+        for s in list(self._unreal):
+            self._resync(s)                 # drop any float drift once a day
         for s in strategies:
             self.db.execute("INSERT OR REPLACE INTO marks VALUES (?,?,?)",
                             (day.isoformat(), s, self.strategy_pnl(s)))
@@ -124,11 +136,27 @@ class Ledger:
                 total += lot.qty * (self.last.get(sym, lot.avg) - lot.avg)
         return total
 
+    def risk_pnl(self, strategy: str) -> float:
+        """strategy_pnl() kept up to date as fills arrive, so the per-bar loss check doesn't walk
+        every lot the strategy ever traded. Equal to strategy_pnl() up to float rounding, as long
+        as lots change only through fills (record_fill / replay)."""
+        return -self.fees[strategy] + self._realized[strategy] + self._unreal[strategy]
+
+    def _resync(self, strategy: str) -> None:
+        last, u = self.last, 0.0
+        for sym, lot in self._open[strategy].items():
+            u += lot.qty * (last.get(sym, lot.avg) - lot.avg)
+        self._unreal[strategy] = u
+
     def day_start_equity(self, strategy: str, day: date) -> float:
-        row = self.db.execute(
-            "SELECT equity FROM marks WHERE strategy=? AND day<? ORDER BY day DESC LIMIT 1",
-            (strategy, day.isoformat())).fetchone()
-        return row[0] if row else 0.0
+        key = (strategy, day.isoformat())
+        got = self._day_start.get(key)
+        if got is None:
+            row = self.db.execute(
+                "SELECT equity FROM marks WHERE strategy=? AND day<? ORDER BY day DESC LIMIT 1",
+                key).fetchone()
+            got = self._day_start[key] = row[0] if row else 0.0
+        return got
 
     def equity_curve(self, strategy: str) -> list[tuple[str, float]]:
         return self.db.execute("SELECT day, equity FROM marks WHERE strategy=? ORDER BY day",
@@ -149,6 +177,7 @@ class Ledger:
     # ---- internals ----------------------------------------------------------------
     def _apply(self, f: Fill) -> None:
         lot = self.lots[(f.strategy, f.symbol)]
+        realized_before = lot.realized
         q = f.signed_qty
         self.fees[f.strategy] += f.fee
         if lot.qty == 0 or (lot.qty > 0) == (q > 0):           # opening or adding
@@ -165,7 +194,15 @@ class Ledger:
                 lot.qty, lot.avg = remainder, f.price
             elif abs(lot.qty) < 1e-12:
                 lot.qty, lot.avg = 0.0, 0.0
+        self._realized[f.strategy] += lot.realized - realized_before
+        if lot.qty:
+            self._open[f.strategy][f.symbol] = lot
+            self._holders[f.symbol][f.strategy] = lot
+        else:
+            self._open[f.strategy].pop(f.symbol, None)
+            self._holders[f.symbol].pop(f.strategy, None)
         self.last.setdefault(f.symbol, f.price)
+        self._resync(f.strategy)
 
     def _replay(self) -> None:
         for (_oid, strat, sym, side, qty, price, fee, ts, _mode) in self.db.execute(

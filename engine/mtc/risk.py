@@ -78,7 +78,8 @@ class RiskEngine:
         day = now.date()
         newly, firm_loss = [], 0.0
         for name, cfg in strategies.items():
-            today = self.ledger.strategy_pnl(name) - self.ledger.day_start_equity(name, day)
+            pnl = self.ledger.risk_pnl(name) if hasattr(self.ledger, "risk_pnl") else self.ledger.strategy_pnl(name)
+            today = pnl - self.ledger.day_start_equity(name, day)
             firm_loss += min(today, 0.0)
             if -today > cfg.limits.daily_loss_limit and self._halted_today.get(name) != day.isoformat():
                 self._halted_today[name] = day.isoformat()

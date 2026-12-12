@@ -13,6 +13,7 @@ paper and live.
 from __future__ import annotations
 
 from collections import defaultdict, deque
+from itertools import islice
 from datetime import datetime, timedelta
 from typing import Mapping
 
@@ -38,12 +39,10 @@ class Context:
 
     def history(self, symbol: str, n: int | None = None) -> list[float]:
         """Most recent closes for a symbol, oldest first (includes the current bar)."""
-        h = list(self._closes[symbol])
-        return h if n is None else h[-n:]
+        return _tail(self._closes[symbol], n)
 
     def bars(self, symbol: str, n: int | None = None) -> list[Bar]:
-        b = list(self._bars[symbol])
-        return b if n is None else b[-n:]
+        return _tail(self._bars[symbol], n)
 
     def signals(self, symbol: str, kind: str, lookback: timedelta) -> list[tuple[datetime, float, dict]]:
         """Signals of one kind for a symbol from the last `lookback`, oldest first.
@@ -90,3 +89,14 @@ class Strategy:
         """Cross-sectional hook: `bars` maps symbol -> bar for every symbol that traded at `ts`.
         Called after all of them are recorded, so ctx.history works for every symbol."""
         raise NotImplementedError
+
+
+def _tail(d, n: int | None) -> list:
+    """list(d)[-n:] without copying the whole deque: the last n items, oldest first."""
+    if n is None:
+        return list(d)
+    if n <= 0:
+        return list(d)[-n:] if n < 0 else list(d)      # same as list(d)[-n:] for n <= 0
+    if n >= len(d):
+        return list(d)
+    return list(islice(reversed(d), n))[::-1]

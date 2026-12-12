@@ -175,3 +175,17 @@ cost = half spread + impact_coef x daily_vol x sqrt(trade_dollars / dollar_adv)
 Example: a $10,000 trade in a stock with $1 million daily volume, 2% daily volatility and a
 10 bp half spread costs 10 + 0.8 x 2% x sqrt(0.01) = 10 + 16 = 26 basis points. The half spread
 is never taken below half a cent per share.
+
+## Speed: the bar cache
+
+The first time a price CSV is read, its parsed columns are written to `.mtc-cache/` beside it (`SYMBOL.csv.pkl`). Each symbol's spread estimates are cached there too. Each cache file is keyed to the CSV's size and modification time, so editing or re-downloading a CSV rebuilds it on the next read. The folder is safe to delete. For `data/research/prices` it takes about 700 MB. Set `MTC_NO_BAR_CACHE=1` to turn it off.
+
+Backtests also freeze the signal store: each signal kind is read into memory once, and `ctx.signals()` is answered from that copy. Paper and live runs never do this, because they have to see signals written while they run.
+
+Timings on the 10-core Mac, measured December 2026, with identical results before and after:
+
+| Run | Before | After |
+|---|---|---|
+| `mtc event-study --kind sue`, liquid universe, ew benchmark | about 5 min | 46 s |
+| PEAD book, one year (2014), engine backtest | 2.8 min | 0.9 min |
+| PEAD book, 2014–2026, engine backtest | 14.6 min | 4.2 min |

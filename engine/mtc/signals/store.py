@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from bisect import bisect_left, bisect_right
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -32,6 +33,8 @@ _FMT = "%Y-%m-%dT%H:%M:%S.%f"          # fixed width, so string order == time or
 def to_engine_naive(ts) -> datetime:
     """datetime or ISO string (with or without Z/offset) -> naive US/Eastern (engine time).
     Naive input is assumed to already be engine time."""
+    if type(ts) is datetime and ts.tzinfo is None:
+        return ts                                   # the common case, without the zoneinfo import
     from zoneinfo import ZoneInfo
     if isinstance(ts, str):
         ts = datetime.fromisoformat(ts.strip().replace("Z", "+00:00"))
@@ -60,6 +63,35 @@ class SignalStore:
         self.db.executescript(SCHEMA)
         self.model = model
         self.prompt_version = prompt_version
+        self._frozen: dict | None = None       # kind -> symbol -> rows sorted by ts (backtests only)
+
+    def freeze(self) -> None:
+        """Serve query() from an in-memory copy of each kind, read once on first use. For
+        backtests, where the store doesn't change during the run: a 13-year daily backtest asks
+        for signals millions of times. Live and paper runs must not freeze, or they would miss
+        signals written while they run. add_signal() through this store drops the copy."""
+        if self._frozen is None:
+            self._frozen = {}
+
+    def _frozen_kind(self, kind: str) -> dict:
+        got = self._frozen.get(kind)
+        if got is None:
+            q = ("SELECT symbol, item_id, ts, value, meta, model, prompt_version, scored_at FROM signals "
+                 "WHERE kind=?")
+            a = [kind]
+            if self.model is not None:
+                q, a = q + " AND model=?", a + [self.model]
+            if self.prompt_version is not None:
+                q, a = q + " AND prompt_version=?", a + [self.prompt_version]
+            by_sym: dict[str, list] = {}
+            for sym, *row in self.db.execute(q, a):
+                by_sym.setdefault(sym, []).append(tuple(row))
+            got = {}
+            for sym, rows in by_sym.items():
+                rows.sort(key=lambda r: r[1])
+                got[sym] = ([datetime.strptime(r[1], _FMT) for r in rows], rows)
+            self._frozen[kind] = got
+        return got
 
     # ---- items --------------------------------------------------------------------
     def add_items(self, items) -> int:
@@ -106,6 +138,8 @@ class SignalStore:
             "INSERT OR REPLACE INTO signals VALUES (?,?,?,?,?,?,?,?,?)",
             (str(item_id), symbol.upper(), kind, _iso(ts), float(value), json.dumps(meta or {}),
              model, prompt_version, datetime.now(timezone.utc).replace(tzinfo=None).strftime(_FMT)))
+        if self._frozen:
+            self._frozen = {}
         if commit:
             self.db.commit()
 
@@ -114,15 +148,25 @@ class SignalStore:
 
     def query(self, symbol: str, kind: str, start, end) -> list[tuple[datetime, float, dict]]:
         """Signals for one symbol and kind with start <= ts <= end, oldest first."""
-        q = ("SELECT item_id, ts, value, meta, model, prompt_version, scored_at FROM signals "
-             "WHERE symbol=? AND kind=? AND ts>=? AND ts<=?")
-        a = [symbol.upper(), kind, _iso(start), _iso(end)]
-        if self.model is not None:
-            q, a = q + " AND model=?", a + [self.model]
-        if self.prompt_version is not None:
-            q, a = q + " AND prompt_version=?", a + [self.prompt_version]
+        if self._frozen is not None:
+            fk = self._frozen.get(kind)
+            got = (fk if fk is not None else self._frozen_kind(kind)).get(symbol.upper())
+            if got is None:
+                return []
+            keys, all_rows = got        # keys: datetimes, ordered as the fixed-width ts strings are
+            found = all_rows[bisect_left(keys, to_engine_naive(start)):bisect_right(keys, to_engine_naive(end))]
+        else:
+            lo, hi = _iso(start), _iso(end)
+            q = ("SELECT item_id, ts, value, meta, model, prompt_version, scored_at FROM signals "
+                 "WHERE symbol=? AND kind=? AND ts>=? AND ts<=?")
+            a = [symbol.upper(), kind, lo, hi]
+            if self.model is not None:
+                q, a = q + " AND model=?", a + [self.model]
+            if self.prompt_version is not None:
+                q, a = q + " AND prompt_version=?", a + [self.prompt_version]
+            found = self.db.execute(q, a)
         latest: dict[str, tuple] = {}
-        for row in self.db.execute(q, a):
+        for row in found:
             item = row[0]
             if item not in latest or row[6] > latest[item][6]:      # newest scoring run per item
                 latest[item] = row

@@ -50,7 +50,13 @@ class Event:
 
 def store_symbols(store, kind: str) -> list[str]:
     """Every symbol with a signal of this kind."""
-    rows = store.db.execute("SELECT DISTINCT symbol FROM signals WHERE kind=?", (kind,)).fetchall()
+    # Walk the distinct symbols through the (symbol, kind, ts) index instead of scanning the
+    # table: on a large store this reads a few MB instead of the whole file.
+    rows = store.db.execute(
+        "WITH RECURSIVE s(sym) AS (SELECT min(symbol) FROM signals UNION ALL "
+        "SELECT (SELECT min(symbol) FROM signals WHERE symbol > s.sym) FROM s WHERE s.sym IS NOT NULL) "
+        "SELECT sym FROM s WHERE sym IS NOT NULL AND "
+        "EXISTS (SELECT 1 FROM signals WHERE symbol = s.sym AND kind = ?)", (kind,)).fetchall()
     return sorted(r[0] for r in rows)
 
 
@@ -149,11 +155,20 @@ class Series:
         return len(self.days)
 
 
+def _columns(path: Path):
+    from ..data import read_columns
+    return read_columns(path)
+
+
 def _read_series(path: Path, symbol: str, lo: int, hi: int, cache: dict) -> Series:
     days, opens, closes = array("i"), array("d"), array("d")
+    cols = None
     if path.suffix == ".parquet":
         from ..data import read_symbol
         rows = ((b.ts.date().toordinal(), b.open, b.close) for b in read_symbol(path, symbol))
+    elif (cols := _columns(path)) is not None:
+        base = date(1970, 1, 1).toordinal()
+        rows = zip((t // 86400 + base for t in cols[0]), cols[1], cols[4])
     else:
         def gen():
             with path.open() as f:
@@ -182,6 +197,7 @@ class PricePanel:
     def __init__(self, series: dict[str, Series], loader=None):
         self.series = {k: v for k, v in series.items() if len(v)}
         self._loader = loader
+        self.files: dict[str, Path] = {}     # symbol -> CSV it was read from (lets results be cached)
         cal = set()
         for s in self.series.values():
             cal.update(s.days)
@@ -204,7 +220,9 @@ class PricePanel:
         def loader(symbol):
             from ..data import read_symbol
             return list(read_symbol(files[symbol], symbol))
-        return cls(series, loader)
+        panel = cls(series, loader)
+        panel.files = {s: p for s, p in files.items() if p.suffix == ".csv"}
+        return panel
 
     @classmethod
     def from_bars(cls, bars_by_symbol: dict[str, list[Bar]]) -> "PricePanel":
@@ -270,6 +288,20 @@ class Universe:
     def symbols(self) -> list[str]:
         return sorted(self._member)
 
+    def member_mask(self, symbol: str, days) -> list[bool]:
+        """contains(symbol, d) for each of `days` (ascending ordinals), in one pass."""
+        m = self._member.get(symbol)
+        if m is None:
+            return [False] * len(days)
+        members, snaps, out = set(m), self._dates, []
+        i, n, cur = -1, len(snaps), None
+        for d in days:
+            while i + 1 < n and snaps[i + 1] <= d:
+                i += 1
+                cur = snaps[i] in members
+            out.append(bool(cur) if i >= 0 else False)
+        return out
+
     def contains(self, symbol: str, day: int | date) -> bool:
         day = day.toordinal() if isinstance(day, date) else day
         m = self._member.get(symbol)
@@ -330,9 +362,12 @@ def equal_weight_benchmark(panel: PricePanel, universe: Universe | None = None) 
     oc: dict[int, list] = {}
     for sym, s in panel.series.items():
         days, o, c = s.days, s.open, s.close
+        mask = universe.member_mask(sym, days) if universe is not None else None
+        if mask is not None and not any(mask):
+            continue
         for i in range(len(days)):
             d = days[i]
-            if universe is not None and not universe.contains(sym, d):
+            if mask is not None and not mask[i]:
                 continue
             a = oc.get(d)
             if a is None:
@@ -490,6 +525,7 @@ class CostModel:
                  window: int = 21, use_spread: bool = True, estimator=None):
         self.panel, self.flat_bps, self.impact_bps, self.window = panel, float(flat_bps), float(impact_bps), window
         self._est = estimator
+        self._cache_tag = None      # set when the default estimator is used: its results are cached on disk
         if self._est is None and use_spread and panel is not None:
             try:
                 from functools import partial
@@ -497,6 +533,7 @@ class CostModel:
                 # "cs-neg": plain Corwin-Schultz (negatives zeroed daily) reads ~35 bps for megacaps
                 # whose real half spread is ~1 bp, which would make every strategy look too costly
                 self._est = partial(estimate_half_spread_bps, method="cs-neg")
+                self._cache_tag = f"spread-cs-neg-w{int(window)}-v1"
             except Exception:
                 self._est = None
         self._cache: dict[str, tuple[list[int], list[float]] | None] = {}
@@ -510,24 +547,31 @@ class CostModel:
                 f"({self.n_spread} trades; flat {self.flat_bps:g} bps for {self.n_flat} without an estimate"
                 + (f"; the estimator failed on {self.n_failed} symbols" if self.n_failed else "") + ")")
 
+    def _compute(self, symbol: str):
+        raw = self._est(self.panel.bars(symbol), self.window) or {}
+        pairs = []
+        for k, v in (raw.items() if hasattr(raw, "items") else raw):    # {date: bps} or [(date, bps)]
+            if v is None or math.isnan(v):
+                continue
+            v = max(float(v), 2.0)                               # floor: 2 bps per side
+            if isinstance(k, str):
+                k = date.fromisoformat(k[:10])
+            elif isinstance(k, datetime):
+                k = k.date()
+            pairs.append((k.toordinal(), max(0.0, float(v))))
+        pairs.sort()
+        return ([p[0] for p in pairs], [p[1] for p in pairs]) if pairs else None
+
     def _estimates(self, symbol: str):
         if symbol not in self._cache:
             out = None
             try:
-                raw = self._est(self.panel.bars(symbol), self.window) or {}
-                pairs = []
-                for k, v in (raw.items() if hasattr(raw, "items") else raw):    # {date: bps} or [(date, bps)]
-                    if v is None or math.isnan(v):
-                        continue
-                    v = max(float(v), 2.0)                               # floor: 2 bps per side
-                    if isinstance(k, str):
-                        k = date.fromisoformat(k[:10])
-                    elif isinstance(k, datetime):
-                        k = k.date()
-                    pairs.append((k.toordinal(), max(0.0, float(v))))
-                pairs.sort()
-                if pairs:
-                    out = ([p[0] for p in pairs], [p[1] for p in pairs])
+                path = getattr(self.panel, "files", {}).get(symbol) if self._cache_tag else None
+                if path is not None:
+                    from ..data import cached_derived
+                    out = cached_derived(path, self._cache_tag, lambda: self._compute(symbol))
+                else:
+                    out = self._compute(symbol)
             except Exception:
                 out = None
                 self.n_failed += 1

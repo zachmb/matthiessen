@@ -40,6 +40,8 @@ class Engine:
             raise ValueError("live mode needs a live broker adapter")
         if self.mode != "live" and self.broker.live:
             raise ValueError(f"{self.mode} mode must not use a live broker")
+        if self.mode == "backtest" and hasattr(self.signals, "freeze"):
+            self.signals.freeze()                            # the store can't change mid-backtest
         self.kill = KillSwitch(self.state_dir)
         self.risk = RiskEngine(self.firm, self.ledger, self.kill)
         self.gateway = Gateway(self.ledger, self.broker, self.risk, self.alerts)

@@ -781,3 +781,12 @@ halves (+0.02% at 1 day, +0.07% at 3, +0.09% at 5). But the book turns over 38 t
 a round trip costs more than the premium. Long minus benchmark net: -11.8%/yr, Sharpe -0.87,
 t -3.2. Fails. The premium only pays for a holder who is in the stock anyway, which is the
 PEAD book's case: it explains part of PEAD's placebo baseline, not a separate trade.
+
+## 10-K text change ("Lazy Prices"): shelved
+
+Cohen, Malloy and Nguyen find that firms whose 10-K barely changes from last year outperform firms whose 10-K changes a lot. We tested this on 42,343 10-Ks (2012–2026, 3,924 firms) with three similarity signals: the whole document, Risk Factors (Item 1A) and MD&A (Item 7). Results are net of costs, with days that held fewer than 20 names dropped.
+
+- **Pre-specified test** (whole document, 60-day hold, liquid names): long−short −3.6%/yr, Sharpe −0.35. Long−bench −0.3%/yr.
+- **Best of 24 books** (Risk Factors, 120-day hold, long−bench): +3.3%/yr, Sharpe 0.59, t 2.2. DSR is 0.68 at 12 trials and 0.57 at 24, well below the 0.95 bar.
+- **Quintiles** are not monotone, and similarity barely varies (quintile means 0.994–0.999).
+- **Verdict:** no edge in 2013–26 10-Ks; shelved. Full numbers: docs/EDGAR.md, "10-K text change". The signals stay in signals.db (`lazy_sim*`) in case they are useful as a filter later.

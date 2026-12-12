@@ -379,3 +379,123 @@ liquidity filters from `config/pead.toml`, and prints what the book would buy at
 in whole shares, plus the IWM hedge. Prices come from Yahoo (research use). It places no
 orders and keeps no positions; it's the list to check or paper trade by hand until the
 strategy runs under `mtc alpaca-run`.
+
+## 10-K text change ("Lazy Prices")
+
+Cohen, Malloy & Nguyen (Journal of Finance 2020): companies whose annual report reads like
+last year's outperform companies that rewrote it; the effect sits mostly in Risk Factors and
+MD&A and arrives slowly. Code: `mtc/edgar/textchange.py`, command `mtc/commands/textchange.py`,
+tests `tests/test_textchange.py`.
+
+    mtc text-change --start 2012 [--symbols A,B | --symbols-file FILE] --signals-db PATH
+                    [--workers 8] [--max-rps 8] [--latency-min 5] [--limit N] [--fetch-lists]
+                    [--min-free-gb 2]
+
+Symbols default to `data/research/candidates.txt`. Filing lists are read from the cache only
+(a company whose submissions are not cached is skipped; `--fetch-lists` fetches them).
+
+**Nothing large is kept.** A 10-K's primary document averages 3.6 MB (up to 30 MB), so
+documents go through `NoCacheClient` (same User-Agent, rate limit and retries, no disk
+cache), are parsed in memory and dropped. A company's 10-Ks are processed oldest first and
+the previous one survives only as word counts and a set of hashed shingles until the next
+has been compared with it. The worker processes share `--max-rps` (each gets rate / workers).
+The run stops by itself when free disk falls under `--min-free-gb`.
+
+**Text.** `html_to_text` (stdlib `html.parser`): the inline-XBRL header, scripts and styles
+are removed, attributes are stripped before parsing (they are most of the bytes), every block
+element and table row becomes one line, source line breaks are not line breaks. A table is
+dropped when it is mostly numbers (at least 4 numeric cells, at least 20% of its cells, and
+labels averaging 12 words or fewer): financial statements and the table of contents with its
+page numbers. Layout tables that hold prose keep their text.
+
+**Sections.** A heading is `Item 1A` / `Item 7` at the start of a line (optionally after
+`Part II`). Each such line is a candidate start and its section runs to the next heading of
+a different item; the table of contents, running page headers and cross-references are
+candidates too, so the candidate followed by the most text wins. Status per section: `ok`;
+`title` (no numbered heading worked; found by "Risk Factors" / "Management's Discussion and
+Analysis…" alone on a line, ending at the next item or the next section title); `short`
+(a heading exists but fewer than 200 words follow: not required for smaller reporting
+companies, or incorporated by reference); `missing`.
+
+**Similarity** with the previous 10-K, for the whole document and each section: cosine of
+term-frequency vectors (words = lowercase runs of letters; the paper's main measure), Jaccard
+on word 5-gram shingles, and the relative change in word count. "Previous" is the 10-K just
+before it if it was filed 240 to 490 days earlier; otherwise the filing is `no_prev`. Only
+form `10-K` counts (not 10-K/A, not 10-KT). A section is compared only when both years have
+it (`ok` or `title`).
+
+**Signals**, model `edgar`, prompt_version `v1`, `ts` = acceptance time (UTC in the JSON,
+converted to naive Eastern) + latency, 17:30 on the filing date when the list has no
+acceptance time. Value = cosine similarity, so high = unchanged = the predicted outperformer.
+
+| kind | one per | value | meta |
+|---|---|---|---|
+| `lazy_sim` | 10-K with a predecessor | whole-document cosine | accession, prev_accession, jaccard, words, dlen, filed, report_date |
+| `lazy_sim_rf` | same, both years have Item 1A | Risk Factors cosine | the same plus section_status |
+| `lazy_sim_mda` | same, both years have Item 7 | MD&A cosine | the same plus section_status |
+
+Item id `<kind>:<cik>:<accession>`; a company with several listed symbols gets one row per
+symbol. **Progress table** `textchange_filings` in the same database, one row per 10-K:
+status (`scored`, `base` = a company's first 10-K, `no_prev`, `empty` = under 1,000 words,
+`not_found`, `no_document`, `error:…`), document bytes, word counts and status per section,
+the three cosines, Jaccards and length changes. A filing with a final status is never
+fetched again; `error:…` rows are retried on the next run. When a new 10-K arrives its
+predecessor is fetched once more to rebuild the comparison (2 requests).
+
+**Run of 2026-12-11** (`--start 2012`, 8 workers): 5,411 CIKs from the candidates file,
+3,924 with a 10-K (211 without a cached filing list, 1,276 file no 10-K: funds, foreign
+filers). 42,343 10-Ks, 42,486 requests in 97 minutes (7.3/s), 150 GB streamed, nothing
+written but the database (signals.db grew by about 107 MB). After one re-run for two
+transient errors: 38,112 scored, 3,924 baselines, 307 without a predecessor in range, no
+fetch failures, no empty documents. 116,640 signal rows (39,740 `lazy_sim`, 38,282
+`lazy_sim_rf`, 38,618 `lazy_sim_mda`) for 3,862 symbols.
+
+| filed | 10-Ks | scored | Item 1A found | Item 7 found |
+|---|---|---|---|---|
+| 2012 | 1,967 | 6 (baseline year) | 94.2% | 94.7% |
+| 2013 | 2,030 | 1,938 | 94.2% | 95.0% |
+| 2014 | 2,139 | 2,019 | 94.6% | 95.7% |
+| 2015 | 2,271 | 2,119 | 95.1% | 96.3% |
+| 2016 | 2,354 | 2,239 | 95.5% | 96.6% |
+| 2017 | 2,454 | 2,328 | 95.8% | 96.9% |
+| 2018 | 2,575 | 2,439 | 96.1% | 97.2% |
+| 2019 | 2,680 | 2,546 | 96.5% | 97.6% |
+| 2020 | 2,812 | 2,662 | 96.9% | 97.9% |
+| 2021 | 3,074 | 2,802 | 96.7% | 98.3% |
+| 2022 | 3,371 | 3,037 | 97.3% | 98.7% |
+| 2023 | 3,478 | 3,353 | 97.2% | 98.8% |
+| 2024 | 3,576 | 3,442 | 97.5% | 98.9% |
+| 2025 | 3,716 | 3,545 | 97.5% | 98.8% |
+| 2026 | 3,846 | 3,635 | 97.6% | 98.9% |
+
+Over all years Item 1A: 40,612 `ok`, 214 `title`, 1,133 `short`, 383 `missing` (96.4%
+usable); Item 7: 41,039 `ok`, 305 `title`, 824 `short`, 174 `missing` (97.6%).
+
+**Result: no edge here** (event studies of 2026-12-11, quintiles on trailing-365-day
+breakpoints, equal-weight benchmark, spread + 5 bps costs). The pre-specified test, whole
+document, liquid universe, 60-day hold: top minus bottom quintile −0.24% at day 60, not
+monotone; long−short net −1.2%/yr (Sharpe −0.10, NW t −0.4), long−benchmark net −0.3%/yr.
+Best of the 24 books looked at (3 signals + the small universe, holds 20/60/120, long−short
+and long−benchmark): Risk Factors, 120-day hold, long−benchmark net +3.3%/yr, Sharpe 0.59,
+t 2.2, deflated Sharpe 0.68 at 12 trials and 0.57 at 24, under the 0.95 bar.
+
+Limits:
+
+- **Cosine on raw word counts barely moves.** Mean `lazy_sim` is 0.997 and the quintile
+  means run from 0.994 to 0.999, so the ranking leans on small differences; boilerplate
+  dominates the vectors. The paper also uses 10-Qs (four events a year) and a 1995–2014
+  sample; this is 10-Ks only, 2013–2026, almost all after the paper circulated.
+- **10-Ks cluster in February and March**, so a 20- or 60-day book holds fewer than 20 names
+  on most days of the year; only the 120-day book is populated nearly all year.
+- **Survivorship** as everywhere else: today's ticker list. A company that moved to a new
+  CIK (a holding-company reorganisation, e.g. XOM here) has only the filings under the
+  current CIK.
+- **Free-form 10-Ks** (GE since 2018, parts of JPM) have no `Item` headings in the body; the
+  title fallback finds some, the rest are `short`/`missing` and get only `lazy_sim`.
+- **Section ends** rely on the next `Item` heading at the start of a line: a cross-reference
+  that happens to start a line cuts a section short, and a missing next heading lets one run
+  long (ETR's Item 1A is 60k words).
+- **Exhibit 13**: a 10-K that incorporates MD&A from the annual report exhibit has a `short`
+  Item 7; the exhibit is not read.
+- Shingle hashes are per process and never stored, so Jaccard cannot be recomputed from the
+  database; only the numbers are kept.

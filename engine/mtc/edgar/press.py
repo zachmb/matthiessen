@@ -33,7 +33,8 @@ from dataclasses import dataclass, field
 from datetime import date
 from html.parser import HTMLParser
 
-from .client import EdgarClient, EdgarError, archive_url, filings as fetch_filings
+from .client import (EdgarCacheMiss, EdgarClient, EdgarError, EdgarNotFound, archive_url,
+                     filings as fetch_filings)
 from .earnings import NICE_RATIOS, _lag4, match_announcements, quarterly_eps, split_factor
 
 log = logging.getLogger("mtc.edgar.press")
@@ -80,6 +81,29 @@ def pick_exhibit(docs: list[dict]) -> dict | None:
     return ex[0]
 
 
+def _index_documents(html: str, sizes: dict[str, int]) -> list[dict]:
+    """Older filings can have the regular document table but no headers page.
+
+    Read only text cells from the SEC index. Never follow a link from HTML.
+    Require a matching name and file size in the same accession's index.json.
+    """
+    docs = []
+    for line in html_to_text(html).splitlines():
+        cells = [s.strip() for s in line.split("|")]
+        if len(cells) not in (4, 5) or not re.fullmatch(r"[0-9]{1,6}", cells[0]):
+            continue
+        name, kind, size = cells[-3:]
+        if not re.fullmatch(r"EX-99(?:\.\d+)?", kind, re.I):
+            continue
+        if (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name)
+                or not re.fullmatch(r"[0-9]{1,12}", size)
+                or sizes.get(name) != int(size) or int(size) <= 0):
+            return []
+        docs.append(dict(type=kind.upper(), seq=int(cells[0]), name=name,
+                         desc=cells[1] if len(cells) == 5 else ""))
+    return docs
+
+
 def find_exhibit(client: EdgarClient, cik: int, accession: str, primary_doc: str = "") -> tuple[str, str] | None:
     """(url, how) of the earnings exhibit of an 8-K, or None when there is none.
 
@@ -96,8 +120,14 @@ def find_exhibit(client: EdgarClient, cik: int, accession: str, primary_doc: str
     if len(named) == 1 and primary_doc:
         name, how = named[0], "name"
     else:
-        hdr = client.get_text(archive_url(cik, accession, f"{accession}-index-headers.html"))
-        doc = pick_exhibit(parse_index_headers(hdr))
+        try:
+            hdr = client.get_text(archive_url(cik, accession, f"{accession}-index-headers.html"))
+        except (EdgarNotFound, EdgarCacheMiss):
+            page = client.get_text(archive_url(cik, accession, f"{accession}-index.html"))
+            docs = _index_documents(page, sizes)
+        else:
+            docs = parse_index_headers(hdr)
+        doc = pick_exhibit(docs)
         if doc is None:
             return None
         name, how = doc["name"], doc["type"]
@@ -371,6 +401,45 @@ def _is_header(line: str) -> bool:
     return len(re.findall(r"\d", rest)) <= 2
 
 
+_SHORT_QUARTER = re.compile(r"Q([1-4])[- '\u2019]((?:19|20)?\d{2})", re.I)
+
+
+def _quarter_columns(line: str) -> list[tuple[int, int]]:
+    """Read a complete header like Q4-17 | Q3-17 | % Change | Q4-16 | % Change."""
+    if "|" not in line or len(line) >= 400:
+        return []
+    periods = []
+    for cell in line.split("|"):
+        cell = cell.strip()
+        if not cell or re.fullmatch(r"%\s*change", cell, re.I):
+            continue
+        match = _SHORT_QUARTER.fullmatch(cell)
+        if not match:
+            return []
+        quarter, year = map(int, match.groups())
+        if year < 100:  # EDGAR headings can cross the 1999/2000 boundary
+            year += 1900 if year >= 90 else 2000
+        periods.append((year, quarter))
+    return periods if len(periods) >= 2 and len(set(periods)) == len(periods) else []
+
+
+def _trailing_year_column(top: str, bottom: str, nvals: int) -> int | None:
+    """Two sets of year pairs plus a fifth 'Last Twelve / Months' column."""
+    groups = [v.strip() for v in top.split("|") if v.strip()]
+    labels = [v.strip() for v in bottom.split("|") if v.strip()]
+    if (nvals != 5 or len(groups) != 3 or len(labels) != 5
+            or not re.fullmatch(r"(?:last|trailing)\s+(?:twelve|12)", groups[-1], re.I)
+            or labels[-1].lower() != "months"
+            or not all(re.fullmatch(r"(?:19|20)\d\d", label) for label in labels[:4])
+            or labels[:2] != labels[2:4] or labels[0] == labels[1]):
+        return None
+    types = [("q" if _QTR.search(cell) else "") + ("l" if _LONG.search(cell) else "")
+             for cell in groups[:2]]
+    if sorted(types) != ["l", "q"]:
+        return None
+    return 2 * types.index("q") + int(labels[1] > labels[0])
+
+
 def _current_col(lines: list[str], i: int, nvals: int) -> tuple[int, str]:
     """Which numeric column of row i is the current quarter, from the column headers above it.
     Returns (index, how). Falls back to column 0 (the usual layout) when no header is found."""
@@ -379,12 +448,25 @@ def _current_col(lines: list[str], i: int, nvals: int) -> tuple[int, str]:
     years_line = None
     for j in range(i - 1, max(-1, i - 90), -1):
         ln = lines[j]
+        # A nearby compact quarter header takes precedence over dates in
+        # a different table further up. Percent changes are absent in vals.
+        if _SHORT_QUARTER.match(ln.lstrip(" |")):
+            periods = _quarter_columns(ln)
+            if periods:
+                if len(periods) != nvals:
+                    return 0, "unaligned"
+                col = periods.index(max(periods))
+                return col, ("first" if col == 0 else f"header-col{col}")
         d = _dates(ln)
         if len(d) >= 2 and _is_header(ln) and len(ln) < 400:
             years_line = j
             break
     if years_line is None:
         return 0, "no-header"
+    if nvals == 5 and years_line > 0:
+        col = _trailing_year_column(lines[years_line - 1], lines[years_line], nvals)
+        if col is not None:
+            return col, ("first" if col == 0 else f"header-col{col}")
     d = _dates(lines[years_line])
     types: list[str] = []
     for j in range(years_line, max(-1, years_line - 4), -1):
@@ -571,6 +653,17 @@ def _last_pos(rx, s: str) -> int:
     return pos
 
 
+def _positive_parenthetical(before: str, after: str) -> bool:
+    """Net income of $42 million ($1.28 per share) explains a positive total.
+
+    Distinguish parentheses around the whole phrase from a negative amount
+    such as ($1.28) per share. Require an explicit positive earnings context.
+    """
+    return bool(re.search(r"\b(?:net\s+(?:income|earnings)|profit)\s+(?:of|was|is|totaled)\s+"
+                          r"\$\s*[\d,]+(?:\.\d+)?\s+(?:thousand|million|billion)\s*$", before, re.I)
+                and re.match(r"\s+per\s+(?:(?:fully\s+)?diluted\s+)?(?:common\s+)?share\s*\)", after, re.I))
+
+
 def _text_candidates(lines: list[str]) -> list[Candidate]:
     out: list[Candidate] = []
     # a sentence broken over several lines by <br> is one sentence: glue prose lines back
@@ -629,13 +722,17 @@ def _text_candidates(lines: list[str]) -> list[Candidate]:
                     continue
                 if m.group("c") is not None:
                     v = float(m.group("c")) / 100.0
-                    neg = bool(m.group("neg3"))
+                    opening, closing = m.group("neg3"), m.group("close3")
+                    neg = False
                 else:
                     d = m.group("d")
                     if "." not in d and not ps:
                         continue
                     v = float(d)
-                    neg = bool(m.group("neg1") or m.group("neg2") or m.group("minus"))
+                    opening, closing = m.group("neg1"), m.group("close")
+                    neg = bool(m.group("neg2") or m.group("minus"))
+                if opening and (closing or not _positive_parenthetical(clause_l, after)):
+                    neg = True
                 if not neg:
                     words = [w for w in re.finditer(r"income\s+\(loss\)|earnings\s+\(loss\)|\(loss\)\s+(?:income|earnings)|"
                                                     r"loss|income|earnings|profit|\beps\b", clause_l, re.I)]
@@ -776,6 +873,11 @@ def verify_quote(text: str, quote: str, value: float) -> str | None:
             continue
         found = True
         neg_mark = bool(m.group("neg"))
+        if neg_mark and m.group("neg").lstrip().startswith("(") and _positive_parenthetical(
+                q[:m.start()], q[m.end():]):
+            if value >= 0:
+                return None
+            continue
         if value < 0 and (neg_mark or lossy):
             return None
         if value >= 0 and not neg_mark and not only_loss:

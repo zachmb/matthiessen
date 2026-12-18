@@ -74,6 +74,7 @@ def walk_forward_from(res: SweepResult, train: int, test: int, anchored: bool = 
 
 def walk_forward(config_path: str, name: str, grid: dict, data_dir: str, train: int = 252,
                  test: int = 63, anchored: bool = False, start: str | None = None,
-                 end: str | None = None, workers: int | None = None, state_dir=None) -> WalkForward:
-    res = sweep(config_path, name, grid, data_dir, start, end, workers, state_dir)
+                 end: str | None = None, workers: int | None = None, state_dir=None,
+                 signals_db=None) -> WalkForward:
+    res = sweep(config_path, name, grid, data_dir, start, end, workers, state_dir, signals_db=signals_db)
     return walk_forward_from(res, train, test, anchored)

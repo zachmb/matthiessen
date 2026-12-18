@@ -389,7 +389,9 @@ class ClusterBackend:
     def __call__(self, trial_args: list[tuple]) -> list[tuple[list[str], list[float]]]:
         if not trial_args:
             return []
-        config, strategy, _, data, start, end = trial_args[0]
+        config, strategy, _, data, start, end, *rest = trial_args[0]
+        if rest and rest[0]:
+            raise ValueError("cluster sweeps don't carry a signal store yet; run this sweep locally")
         jobs = sweep_jobs(self.root, config, strategy, [t[2] for t in trial_args], data, start, end, self.priority)
         g = run_group(self.client, jobs, name=strategy, kind="sweep_trial", poll=self.poll,
                       timeout=self.timeout, progress=self.progress)

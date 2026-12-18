@@ -10,6 +10,7 @@ import itertools
 import json
 import os
 import statistics
+import sys
 import tempfile
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
@@ -48,14 +49,17 @@ def combos(grid: dict[str, list]) -> list[dict]:
 
 
 def run_trial(config_path: str, name: str, params: dict, data_dir: str,
-              start: str | None = None, end: str | None = None) -> tuple[list[str], list[float]]:
+              start: str | None = None, end: str | None = None,
+              signals_db: str | None = None) -> tuple[list[str], list[float]]:
     """One backtest. Returns (dates, daily P&L). Module-level and picklable-in/out so it can
-    run in a worker process."""
+    run in a worker process. signals_db: the SignalStore that strategies reading ctx.signals
+    need; without it they hold nothing."""
     from ..brokers import paper_broker
     from ..config import load
     from ..data import feed
     from ..engine import Engine
     from ..ledger import Ledger
+    from ..signals.store import SignalStore
 
     firm = load(config_path)
     if name not in firm.strategies:
@@ -65,7 +69,9 @@ def run_trial(config_path: str, name: str, params: dict, data_dir: str,
     firm.strategies = {name: cfg}
     ledger = Ledger(":memory:", mode="backtest")
     with tempfile.TemporaryDirectory() as state:
-        eng = Engine(firm, paper_broker(firm), ledger, mode="backtest", state_dir=Path(state), only=[name])
+        signals = SignalStore(signals_db) if signals_db else None
+        eng = Engine(firm, paper_broker(firm), ledger, mode="backtest", state_dir=Path(state), only=[name],
+                     signals=signals)
         bars = feed(data_dir, cfg.symbols or None,
                     datetime.fromisoformat(start) if start else None,
                     datetime.fromisoformat(end) if end else None)
@@ -116,15 +122,28 @@ def align(results: list[tuple[list[str], list[float]]]) -> tuple[list[str], list
     return dates, out
 
 
+def needs_signals(config_path: str, name: str) -> bool:
+    """Event strategies (a `kind` param) read ctx.signals; the same test `mtc backtest` warns on."""
+    from ..config import load
+    cfg = load(config_path).strategies.get(name)
+    return cfg is not None and "kind" in (cfg.params or {})
+
+
 def sweep(config_path: str, name: str, grid: dict, data_dir: str, start: str | None = None,
           end: str | None = None, workers: int | None = None,
-          state_dir: str | Path | None = None, backend=None) -> SweepResult:
+          state_dir: str | Path | None = None, backend=None,
+          signals_db: str | Path | None = None) -> SweepResult:
     """backend: optional callable that runs the trials somewhere else (e.g. the cluster, see
     mtc.cluster.jobs.ClusterBackend). It gets the list of run_trial argument tuples
     (config_path, name, params, data_dir, start, end) and returns one (dates, daily P&L) per
-    tuple, in order. Default: local processes."""
+    tuple, in order. Default: local processes.
+    signals_db: SignalStore path passed to every trial (strategies that read ctx.signals)."""
+    if signals_db is None and (needs_signals(config_path, name) or "kind" in grid):
+        print(f"warning: {name} reads signals but no signal store was given, so every trial "
+              f"will trade nothing (pass --signals-db)", file=sys.stderr)
     trials = combos(grid)
-    jobs = [(str(config_path), name, t, str(data_dir), start, end) for t in trials]
+    sdb = str(signals_db) if signals_db else None
+    jobs = [(str(config_path), name, t, str(data_dir), start, end, sdb) for t in trials]
     workers = workers or os.cpu_count() or 1
     if backend is not None:
         results = [(list(d), list(p)) for d, p in backend(jobs)]

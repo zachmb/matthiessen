@@ -246,6 +246,23 @@ limits = { max_position = 10, max_order_qty = 10, max_gross = 1e9, daily_loss_li
         self.assertGreater(early, 0)
         self.assertLess(abs(late), 0.3 * early, (early, late))
 
+    def test_sweep_and_walkforward_pass_the_store(self):
+        """Issue #1: sweep/walkforward built the Engine without signals=, so signal strategies never traded."""
+        from contextlib import redirect_stderr
+        from mtc.research.sweep import sweep
+        from mtc.research.walkforward import walk_forward
+        db = self._store(False).path
+        grid = {"size": [5, 10]}
+        with_store = sweep(self.cfg, "news", grid, self.root / "bars", workers=1, signals_db=db)
+        self.assertTrue(all(any(x != 0 for x in p) for p in with_store.pnl))
+        err = io.StringIO()
+        with redirect_stderr(err):
+            without = sweep(self.cfg, "news", {"size": [5], "kind": ["news_sentiment"]}, self.root / "bars", workers=1)
+        self.assertTrue(all(x == 0 for p in without.pnl for x in p))
+        self.assertIn("trade nothing", err.getvalue())
+        wf = walk_forward(self.cfg, "news", grid, self.root / "bars", train=100, test=50, workers=1, signals_db=db)
+        self.assertTrue(any(x != 0 for x in wf.pnl))
+
     def test_cli_wiring(self):
         p = argparse.ArgumentParser()
         p.add_argument("--config")

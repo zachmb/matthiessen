@@ -16,6 +16,7 @@ def register(sub, root: Path) -> None:
     s.add_argument("--end")
     s.add_argument("--workers", type=int, default=None, help="processes (default: every core)")
     s.add_argument("--blocks", type=int, default=16, help="CSCV blocks for PBO")
+    s.add_argument("--signals-db", help="SignalStore for strategies that read ctx.signals")
     s.set_defaults(fn=cmd_sweep)
 
     s = sub.add_parser("walkforward", help="pick params on past data, test on the next window")
@@ -28,6 +29,7 @@ def register(sub, root: Path) -> None:
     s.add_argument("--start")
     s.add_argument("--end")
     s.add_argument("--workers", type=int, default=None)
+    s.add_argument("--signals-db", help="SignalStore for strategies that read ctx.signals")
     s.set_defaults(fn=cmd_walkforward)
 
     s = sub.add_parser("stats", help="PSR and deflated Sharpe for a strategy in a ledger")
@@ -35,6 +37,13 @@ def register(sub, root: Path) -> None:
     s.add_argument("--db", default=str(root / "state" / "paper.db"))
     s.add_argument("--trials", type=int, default=None, help="variants tried (default: sweep record, else 1)")
     s.set_defaults(fn=cmd_stats)
+
+
+def _signals_db(a):
+    path = getattr(a, "signals_db", None)
+    if path and not Path(path).exists():
+        sys.exit(f"no signal store at {path}")
+    return path
 
 
 def _fmt_params(p: dict) -> str:
@@ -45,7 +54,8 @@ def cmd_sweep(a) -> None:
     from ..research.stats import deflated_sharpe, pbo
     from ..research.sweep import parse_grid, sweep
 
-    res = sweep(a.config, a.name, parse_grid(a.grid), a.data, a.start, a.end, a.workers, a.state)
+    res = sweep(a.config, a.name, parse_grid(a.grid), a.data, a.start, a.end, a.workers, a.state,
+                signals_db=_signals_db(a))
     order = sorted(range(res.n_trials), key=lambda i: res.sharpes[i], reverse=True)
     print(f"{a.name}: {res.n_trials} trials over {len(res.dates)} days")
     for rank, i in enumerate(order[:10], 1):
@@ -70,7 +80,7 @@ def cmd_walkforward(a) -> None:
     from ..research.walkforward import walk_forward
 
     wf = walk_forward(a.config, a.name, parse_grid(a.grid), a.data, a.train, a.test, a.anchored,
-                      a.start, a.end, a.workers, a.state)
+                      a.start, a.end, a.workers, a.state, signals_db=_signals_db(a))
     print(f"{a.name}: {len(wf.folds)} folds, {'anchored' if a.anchored else 'rolling'} "
           f"train {a.train}d / test {a.test}d")
     for f in wf.folds:

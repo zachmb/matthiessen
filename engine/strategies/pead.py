@@ -28,6 +28,9 @@ Params (config/allocations.toml):
   hedge_symbol       short this ETF against the long book (e.g. "IWM")      none
   hedge_ratio        hedge dollars per long dollar (beta to the ETF)        0.8
   hedge_band         re-size the hedge only when it is this far off         0.10
+  stale_bars         a held name with no bar for this many sessions in a     5
+                     row has stopped trading (delisted, acquired): free its
+                     slot. The position stays at its last price; nothing can trade it.
 
 The strategy's limits must allow it: max_gross >= max_names x dollars_per_name, and
 max_position / max_order_qty >= dollars_per_name / min_price shares.
@@ -66,12 +69,14 @@ class PEAD(Strategy):
         self.hedge = str(hs).upper() if hs and str(hs).lower() != "none" else None
         self.hedge_ratio = float(p.get("hedge_ratio", 0.8))
         self.hedge_band = float(p.get("hedge_band", 0.10))
+        self.stale_bars = int(p.get("stale_bars", 5))
         self._bp = TrailingBreakpoints(timedelta(days=float(p.get("window_days", 365))),
                                        int(p.get("min_history", 30)))
         self._last_bar = {}         # symbol -> timestamp of its previous bar
         self._last_sig = {}         # symbol -> timestamp of the newest signal already handled
         self._held = {}             # symbol -> [target shares, bars seen since the order]
         self._closing = set()       # symbols we are getting out of
+        self._missed = {}           # held/closing symbol -> sessions in a row with no bar
 
     def seed_breakpoints(self, rows) -> None:
         """Pre-load the trailing window with (availability, value) pairs, oldest first, so a run
@@ -161,7 +166,18 @@ class PEAD(Strategy):
         wanted = self._wanted(ts, bars, ctx)
 
         # 2. Age what we hold; close what has been held long enough or never filled.
+        #    A name with no bar for stale_bars sessions has stopped trading: without this it
+        #    would hold a slot (and stay in the hedge) for the rest of the run.
         targets = {}
+        for sym in set(self._held) | self._closing:
+            if sym in bars:
+                self._missed.pop(sym, None)
+                continue
+            self._missed[sym] = self._missed.get(sym, 0) + 1
+            if self._missed[sym] >= self.stale_bars:
+                self._held.pop(sym, None)
+                self._closing.discard(sym)
+                del self._missed[sym]
         for sym in list(self._closing):
             if sym in bars and ctx.position(sym) == 0:
                 self._closing.discard(sym)

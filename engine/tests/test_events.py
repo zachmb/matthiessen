@@ -435,6 +435,36 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class PEADStoppedTradingTest(unittest.TestCase):
+    def test_a_name_that_stops_trading_frees_its_slot(self):
+        from datetime import datetime as _dt, timedelta as _td
+        from strategies.pead import PEAD
+        from mtc.types import Bar as _Bar
+
+        class Ctx:
+            def position(self, s):
+                return 10
+
+            def bars(self, s, n=None):
+                return []
+
+            def signals(self, *a):
+                return []
+
+        s = PEAD("p", {"stale_bars": 3, "hold_days": 60})
+        s._held = {"DEAD": [10, 2], "LIVE": [10, 2]}
+        t0 = _dt(2024, 1, 2, 16)
+        for k in range(3):
+            t = t0 + _td(days=k)
+            s.on_bars(t, {"LIVE": _Bar("LIVE", t, 10, 10, 10, 10, 1e6)}, Ctx())
+            self.assertEqual("DEAD" in s._held, k < 2)
+        self.assertIn("LIVE", s._held)                 # trading names are untouched
+        s._missed["LIVE"] = 2
+        t = t0 + _td(days=3)
+        s.on_bars(t, {"LIVE": _Bar("LIVE", t, 10, 10, 10, 10, 1e6)}, Ctx())
+        self.assertNotIn("LIVE", s._missed)            # a bar resets the count
+
+
 class PEADHedgeTest(unittest.TestCase):
     def test_hedge_sized_to_long_book_and_banded(self):
         from datetime import datetime as _dt

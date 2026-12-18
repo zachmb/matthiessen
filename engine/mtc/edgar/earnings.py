@@ -94,7 +94,32 @@ def eps_facts(companyfacts: dict) -> list[dict]:
         best = min(per_tag, key=lambda rank: (min(f["filed"] for f in per_tag[rank]), rank))
         out += per_tag[best]
     out.sort(key=lambda f: (f["filed"], f["accn"], f["end"], f["start"]))
-    return out
+    return _drop_implausible(out)
+
+
+def _drop_implausible(facts: list[dict]) -> list[dict]:
+    """Drop quarterly or year-to-date EPS that cannot be on the same scale as the company's
+    annual EPS for that year.
+
+    Some filings tag EPS in thousands, millions or more (HAL 2021-24 10-Qs carry 450,000 for
+    $0.45; ICE's 2016 10-Qs 120,000,000 for $1.20; BBWI 2011), usually while the annual figures
+    in the same filings are right. A sub-annual value is dropped when it is at least 100 in size
+    and over 100 times the nearest annual EPS that ends 0-370 days after it (failing that, up to three
+    years before it: HAL stopped tagging annual EPS after 2021). Real large EPS
+    (Berkshire class A, penny stocks after reverse splits) keep annual figures on the same scale
+    and pass. With no annual figure to compare, the value is kept."""
+    years = sorted((f for f in facts if (f["end"] - f["start"]).days >= YEAR_DAYS[0]), key=lambda f: f["end"])
+    keep = []
+    for f in facts:
+        if (f["end"] - f["start"]).days < YEAR_DAYS[0] and abs(f["val"]) >= 100:
+            near = ([y for y in years if 0 <= (y["end"] - f["end"]).days <= 370]
+                    or [y for y in years if -1100 <= (y["end"] - f["end"]).days < 0])
+            if near:
+                y = min(near, key=lambda y: abs((y["end"] - f["end"]).days))
+                if abs(f["val"]) > 100 * max(abs(y["val"]), 0.01):
+                    continue
+        keep.append(f)
+    return keep
 
 
 # ---- splits -------------------------------------------------------------------------------

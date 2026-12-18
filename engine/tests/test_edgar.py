@@ -1114,3 +1114,32 @@ class InsiderTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+class TestEpsScaleErrors(unittest.TestCase):
+    """Sub-annual EPS on a different scale from the annual EPS is dropped (HAL, ICE pattern)."""
+
+    def _facts(self, rows):
+        from mtc.edgar.earnings import eps_facts
+        cf = {"facts": {"us-gaap": {"EarningsPerShareDiluted": {"units": {"USD/shares": rows}}}}}
+        return {(f["start"].isoformat(), f["end"].isoformat()): f["val"] for f in eps_facts(cf)}
+
+    def test_scaled_quarter_is_dropped(self):
+        got = self._facts([
+            {"start": "2021-04-01", "end": "2021-06-30", "val": 450000.0, "filed": "2021-07-23", "accn": "B", "form": "10-Q"},
+            {"start": "2021-07-01", "end": "2021-09-30", "val": 0.27, "filed": "2021-10-22", "accn": "C", "form": "10-Q"},
+            {"start": "2021-01-01", "end": "2021-12-31", "val": 1.60, "filed": "2022-02-10", "accn": "D", "form": "10-K"}])
+        self.assertNotIn(("2021-04-01", "2021-06-30"), got)
+        self.assertEqual(got[("2021-07-01", "2021-09-30")], 0.27)
+
+    def test_large_eps_on_a_large_annual_scale_is_kept(self):
+        got = self._facts([
+            {"start": "2021-04-01", "end": "2021-06-30", "val": 18000.0, "filed": "2021-08-01", "accn": "B", "form": "10-Q"},
+            {"start": "2021-01-01", "end": "2021-12-31", "val": 60000.0, "filed": "2022-02-25", "accn": "D", "form": "10-K"}])
+        self.assertEqual(got[("2021-04-01", "2021-06-30")], 18000.0)
+
+    def test_no_annual_figure_keeps_the_value(self):
+        got = self._facts([
+            {"start": "2021-04-01", "end": "2021-06-30", "val": 450000.0, "filed": "2021-07-23", "accn": "B", "form": "10-Q"}])
+        self.assertIn(("2021-04-01", "2021-06-30"), got)

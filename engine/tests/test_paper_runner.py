@@ -80,6 +80,26 @@ class UnionSignalsTest(unittest.TestCase):
         self.assertEqual([(r[0], r[1]) for r in rows], [(t - timedelta(days=90), 0.2), (t, 1.4)])
 
 
+    def test_same_report_with_a_shifted_period_end_is_served_once(self):
+        """52/53-week years: the live poller's period end can be days off the filed one."""
+        hist, live = SignalStore(), SignalStore()
+        t = datetime(2026, 10, 20, 16, 35)
+        live.add_signal("sue:1:2026-09-30", "AAA", "sue", t, 1.4, {"period_end": "2026-09-30"})
+        hist.add_signal("sue:1:2026-09-27", "AAA", "sue", t + timedelta(minutes=3), 1.5, {"period_end": "2026-09-27"})
+        u = UnionSignals(hist, live)
+        self.assertEqual([r[1] for r in u.query("AAA", "sue", t - timedelta(days=2), t + timedelta(hours=1))], [1.4])
+
+    def test_late_filed_copy_is_not_news_in_a_short_window(self):
+        """A strategy looks back ~2 days: the filed copy weeks later must not come back as new."""
+        hist, live = SignalStore(), SignalStore()
+        t = datetime(2026, 12, 10, 16, 30)
+        live.add_signal("sue:1:2026-10-31", "AAA", "sue", t, 1.4, {"period_end": "2026-10-31"})
+        hist.add_signal("sue:1:2026-10-31", "AAA", "sue", t + timedelta(days=30), 1.5, {"period_end": "2026-10-31"})
+        late = t + timedelta(days=30)
+        self.assertEqual(UnionSignals(hist, live).query("AAA", "sue", late - timedelta(days=2), late), [])
+        self.assertEqual(len(UnionSignals(hist).query("AAA", "sue", late - timedelta(days=2), late)), 1)
+
+
 class PeadPaperRunTest(unittest.TestCase):
     """End to end on synthetic data: guard, replay, report, kill switch."""
 

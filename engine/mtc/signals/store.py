@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from bisect import bisect_left, bisect_right
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 SCHEMA = """
@@ -180,23 +180,46 @@ class SignalStore:
 
 class UnionSignals:
     """Read-only view over several SignalStores (e.g. the XBRL history and the live poller's
-    store). One item can be in more than one, as when the live poller wrote a press-release
-    estimate and XBRL later wrote the filed number under the same item id: the earliest
-    availability wins, since that is when we could first have acted on it."""
+    store). One report can be in more than one, as when the live poller wrote a press-release
+    estimate and XBRL later wrote the filed number: the earliest availability wins, since that
+    is when we could first have acted on it, and the later copy is dropped.
+
+    Two copies are the same report when their period ends are within PERIOD_TOL_DAYS: the live
+    poller estimates the period end, and for 52/53-week fiscal years it can be days off the
+    filed one. Earlier copies are looked for up to REPORT_SPAN_DAYS before `start`, so a filed
+    copy stamped weeks after the press release is not served again as news."""
+
+    PERIOD_TOL_DAYS = 20
+    REPORT_SPAN_DAYS = 120
 
     def __init__(self, *stores):
         self.stores = [s for s in stores if s is not None]
 
+    @staticmethod
+    def _period(meta):
+        pe = (meta or {}).get("period_end")
+        try:
+            return datetime.fromisoformat(str(pe)[:10]) if pe else None
+        except ValueError:
+            return None
+
     def query(self, symbol: str, kind: str, start, end) -> list[tuple[datetime, float, dict]]:
-        best: dict = {}
+        rows = []
         for i, st in enumerate(self.stores):
-            for ts, value, meta in st.query(symbol, kind, start, end):
-                # within one symbol and kind, the fiscal period identifies the item
-                pe = (meta or {}).get("period_end")
-                key = ("period", pe) if pe else (ts, value, i)
-                if key not in best or ts < best[key][0]:
-                    best[key] = (ts, value, meta)
-        return sorted(best.values(), key=lambda r: r[0])
+            for ts, value, meta in st.query(symbol, kind, start - timedelta(days=self.REPORT_SPAN_DAYS), end):
+                rows.append((ts, i, value, meta))
+        rows.sort(key=lambda r: (r[0], r[1]))
+        seen: list[datetime] = []                   # period ends already served, earliest copy first
+        out = []
+        for ts, _, value, meta in rows:
+            pe = self._period(meta)
+            if pe is not None:
+                if any(abs((pe - k).days) <= self.PERIOD_TOL_DAYS for k in seen):
+                    continue                        # a later copy of a report already out
+                seen.append(pe)
+            if ts >= start:
+                out.append((ts, value, meta))
+        return out
 
     def freeze(self) -> None:
         for st in self.stores:

@@ -53,7 +53,7 @@ class Engine:
             self.strats[name] = cfg.load()
             # strategies that only need recent bars can set `history = N` to save memory
             self.ctx[name] = Context(name, self.ledger, max_history=getattr(self.strats[name], "history", 5000),
-                                     signals=self.signals)
+                                     signals=self.signals, pending=self.gateway.pending)
             self.ctx[name].params = cfg.params
             self.strats[name].on_start(self.ctx[name])
         self._day: date | None = None

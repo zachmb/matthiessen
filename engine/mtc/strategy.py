@@ -23,10 +23,11 @@ from .types import Bar
 class Context:
     """Read-only view of the world handed to a strategy on every bar."""
 
-    def __init__(self, strategy: str, ledger, max_history: int = 5000, signals=None):
+    def __init__(self, strategy: str, ledger, max_history: int = 5000, signals=None, pending=None):
         self._strategy = strategy
         self._ledger = ledger
         self._signals = signals             # a SignalStore (mtc/signals), or None
+        self._pending = pending             # Gateway.pending, or None outside an engine
         self.now = None                     # timestamp of the bar being processed
         self._closes: dict[str, deque] = defaultdict(lambda: deque(maxlen=max_history))
         self._bars: dict[str, deque] = defaultdict(lambda: deque(maxlen=max_history))
@@ -54,6 +55,11 @@ class Context:
 
     def position(self, symbol: str) -> float:
         return self._ledger.position(self._strategy, symbol)
+
+    def pending(self, symbol: str) -> float:
+        """Shares still to fill on orders already sent: positive for buys, negative for sells.
+        A position of 0 with a pending buy means "not bought yet", not "the order failed"."""
+        return self._pending(self._strategy, symbol) if self._pending else 0.0
 
     def pnl(self) -> float:
         return self._ledger.strategy_pnl(self._strategy)

@@ -187,6 +187,8 @@ class PEAD(Strategy):
             if sym not in bars:
                 continue
             pos = self._held[sym]
+            if pos[1] == 0 and ctx.position(sym) == 0 and ctx.pending(sym):
+                continue                        # the entry is still on its way: the hold starts at the fill
             pos[1] += 1
             if pos[1] >= self.hold_days or (pos[1] == 1 and ctx.position(sym) == 0):
                 del self._held[sym]

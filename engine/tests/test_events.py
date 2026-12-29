@@ -354,7 +354,7 @@ class SyntheticStudyTest(unittest.TestCase):
 class PEADEngineTest(unittest.TestCase):
     HOLD, MAX_NAMES = 20, 3
 
-    def run_pead(self, **params):
+    def run_pead(self, broker=None, **params):
         import heapq
         bars, events, _ = world(True)
         p = dict(kind="sue", hold_days=self.HOLD, max_names=self.MAX_NAMES, dollars_per_name=2000,
@@ -366,7 +366,7 @@ class PEADEngineTest(unittest.TestCase):
         led, store = Ledger(":memory:"), store_of(events)
         self.addCleanup(led.db.close)
         self.addCleanup(store.db.close)
-        eng = Engine(FirmConfig(firm_daily_loss_limit=1e9, strategies={"pead": cfg}), PaperBroker(0, 0, 0), led,
+        eng = Engine(FirmConfig(firm_daily_loss_limit=1e9, strategies={"pead": cfg}), broker or PaperBroker(0, 0, 0), led,
                      state_dir=Path(tempfile.mkdtemp()), signals=store)
         eng.run(heapq.merge(*bars.values(), key=lambda b: (b.ts, b.symbol)))
         self.assertFalse(eng.kill.killed("pead"))
@@ -416,6 +416,44 @@ class PEADEngineTest(unittest.TestCase):
         days = {(e.symbol, e.meta["day_index"]) for e in events}
         self.assertGreater(len(trips), 20)
         self.assertTrue(all((sym, open_ - 2) in days for sym, _, open_, _, _ in trips))
+
+    def test_a_late_fill_is_held_not_dropped(self):
+        # `mtc backtest --entry-delay 1`: the buy is still pending at the first close. PEAD used to read
+        # that as a failed entry and sell each name the session after it was bought.
+        from mtc.brokers.delayed import DelayedBroker
+        led, bars, events = self.run_pead(broker=DelayedBroker(PaperBroker(0, 0, 0), 1))
+        most, trips = self.trips(led, bars)
+        days = {(e.symbol, e.meta["day_index"]) for e in events}
+        self.assertGreater(len(trips), 20)
+        self.assertEqual(most, self.MAX_NAMES)
+        self.assertTrue(all((sym, open_ - 2) in days for sym, _, open_, _, _ in trips))     # one day late
+        self.assertEqual({close - open_ for _, _, open_, close, _ in trips}, {self.HOLD + 1})  # so is the exit
+
+    def test_an_entry_that_never_fills_frees_its_slot(self):
+        class Ctx:
+            open_order = 10
+
+            def position(self, s):
+                return 0
+
+            def pending(self, s):
+                return self.open_order
+
+            def bars(self, s, n=None):
+                return []
+
+            def signals(self, *a):
+                return []
+
+        from strategies.pead import PEAD
+        s, ctx, t = PEAD("p", {}), Ctx(), datetime(2024, 1, 2, 16)
+        s._held = {"A": [10, 0]}
+        bar = {"A": Bar("A", t, 10, 10, 10, 10, 1e6)}
+        s.on_bars(t, bar, ctx)
+        self.assertEqual(s._held, {"A": [10, 0]})       # waiting, and the clock has not started
+        ctx.open_order = 0                              # cancelled or rejected
+        self.assertEqual(s.on_bars(t, bar, ctx), {"A": 0})
+        self.assertEqual(s._held, {})
 
     def test_long_only(self):
         led, bars, _ = self.run_pead(short_q=None)
